@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "scoped-drive-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Non-secret settings only. Secrets are set with `wrangler secret put <NAME>`.
+  "vars": {
+    "GROQ_MODEL": "openai/gpt-oss-120b",
+    "OPENROUTER_MODEL": "openrouter/free"
+  }
+}

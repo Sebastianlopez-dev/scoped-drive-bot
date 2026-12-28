@@ -1,0 +1,28 @@
+# Copy to .dev.vars for `npm run dev`. Placeholders only: never commit real values.
+# In production set each one with `wrangler secret put <NAME>`.
+
+# Telegram (optional platform)
+TELEGRAM_BOT_TOKEN=placeholder
+TELEGRAM_WEBHOOK_SECRET=placeholder
+TELEGRAM_ALLOWED_USER_IDS=111111111,222222222
+
+# Slack (optional platform)
+SLACK_BOT_TOKEN=placeholder
+SLACK_SIGNING_SECRET=placeholder
+SLACK_ALLOWED_USER_IDS=U0000000001,U0000000002
+
+# Discord (optional platform)
+DISCORD_APPLICATION_ID=placeholder
+DISCORD_PUBLIC_KEY=placeholder
+DISCORD_BOT_TOKEN=placeholder
+DISCORD_ALLOWED_USER_IDS=333333333333333333
+
+# Google Drive (required): the service account JSON on ONE line, and the shared folder ID
+GOOGLE_SERVICE_ACCOUNT_JSON=placeholder
+DRIVE_FOLDER_ID=placeholder
+
+# Model providers (at least one key is required)
+GROQ_API_KEY=placeholder
+GROQ_MODEL=openai/gpt-oss-120b
+OPENROUTER_API_KEY=placeholder
+OPENROUTER_MODEL=openrouter/free
