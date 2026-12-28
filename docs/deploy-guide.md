@@ -113,7 +113,7 @@ Route: `POST /discord/interactions`. Needs `DISCORD_PUBLIC_KEY` and `DISCORD_APP
    npx wrangler secret put DISCORD_PUBLIC_KEY
    npx wrangler secret put DISCORD_ALLOWED_USER_IDS
    ```
-   `DISCORD_BOT_TOKEN` is used only by the register script, so it can live in `.dev.vars` only. `docs/setup-discord.md` also sets it on the Worker; that is harmless but not needed.
+   Keep `DISCORD_BOT_TOKEN` in `.dev.vars` only: the register script uses it, the Worker does not.
 6. On **General Information**, set **Interactions Endpoint URL** to `https://<name>.<subdomain>.workers.dev/discord/interactions`. It saves only if the Worker answers the PING correctly.
 7. Put `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` in `.dev.vars`, then register the command:
    ```sh
