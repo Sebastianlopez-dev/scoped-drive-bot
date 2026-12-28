@@ -1,10 +1,127 @@
+import { answerQuestion } from '../core/answer';
+import { verifyEd25519 } from '../core/crypto';
+import { isAllowed, REFUSAL_MESSAGE } from '../core/guard';
 import type { Env } from '../env';
 
-// Placeholder: replaced by the discord adapter task.
+const DISCORD_API = 'https://discord.com/api/v10';
+const MAX_CONTENT = 2000;
+const TRUNCATION_MARKER = '\n[truncated]';
+const EPHEMERAL = 64;
+
+const UNSUPPORTED_MESSAGE = 'Unsupported command. Use /ask with a question.';
+const GENERIC_ERROR_MESSAGE = 'Something went wrong while answering. Please try again later.';
+
+// Interaction and response types (Discord docs).
+const PING = 1;
+const APPLICATION_COMMAND = 2;
+const PONG_RESPONSE = 1;
+const CHANNEL_MESSAGE = 4;
+const DEFERRED_CHANNEL_MESSAGE = 5;
+
+interface Interaction {
+  type?: unknown;
+  token?: unknown;
+  data?: { name?: unknown; options?: unknown };
+  member?: { user?: { id?: unknown } };
+  user?: { id?: unknown };
+}
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+function ephemeral(content: string): Response {
+  return json({ type: CHANNEL_MESSAGE, data: { content, flags: EPHEMERAL } });
+}
+
+/** Keeps the reply within Discord's 2000 character limit, marking the cut. */
+function fitToLimit(text: string): string {
+  if (text.length <= MAX_CONTENT) return text;
+  let end = MAX_CONTENT - TRUNCATION_MARKER.length;
+  // Do not split a surrogate pair.
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end) + TRUNCATION_MARKER;
+}
+
+function findQuestion(interaction: Interaction): string | undefined {
+  if (interaction.data?.name !== 'ask' || !Array.isArray(interaction.data.options)) return undefined;
+  for (const option of interaction.data.options as Array<{ name?: unknown; value?: unknown }>) {
+    if (option?.name === 'question' && typeof option.value === 'string') return option.value;
+  }
+  return undefined;
+}
+
+/** Replaces the deferred "thinking..." message. allowed_mentions.parse=[] stops any ping from model output. */
+async function editOriginal(env: Env, token: string, content: string): Promise<void> {
+  const url = `${DISCORD_API}/webhooks/${env.DISCORD_APPLICATION_ID}/${token}/messages/@original`;
+  await fetch(url, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content: fitToLimit(content), allowed_mentions: { parse: [] } }),
+  });
+}
+
+async function answerAndEdit(env: Env, token: string, question: string): Promise<void> {
+  let content: string;
+  try {
+    content = await answerQuestion(question, env);
+  } catch {
+    // Fixed text only: never forward error details, they may contain provider or Drive internals.
+    content = GENERIC_ERROR_MESSAGE;
+  }
+  try {
+    await editOriginal(env, token, content);
+  } catch {
+    // Nothing more to do; never log the token or message content.
+  }
+}
+
+async function hasValidSignature(request: Request, rawBody: string, publicKey: string): Promise<boolean> {
+  const signature = request.headers.get('x-signature-ed25519');
+  const timestamp = request.headers.get('x-signature-timestamp');
+  if (!signature || !timestamp) return false;
+  return verifyEd25519(publicKey, signature, timestamp + rawBody);
+}
+
+function parseInteraction(rawBody: string): Interaction | undefined {
+  try {
+    const parsed: unknown = JSON.parse(rawBody);
+    return parsed !== null && typeof parsed === 'object' ? (parsed as Interaction) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function userIdOf(interaction: Interaction): string {
+  const id = interaction.member?.user?.id ?? interaction.user?.id;
+  return typeof id === 'string' ? id : '';
+}
+
 export async function handleDiscord(
-  _request: Request,
-  _env: Env,
-  _ctx: ExecutionContext,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
 ): Promise<Response> {
-  return new Response('not configured', { status: 404 });
+  if (!env.DISCORD_PUBLIC_KEY || !env.DISCORD_APPLICATION_ID) {
+    return new Response('not configured', { status: 404 });
+  }
+
+  const rawBody = await request.text();
+  if (!(await hasValidSignature(request, rawBody, env.DISCORD_PUBLIC_KEY))) {
+    return new Response('invalid request signature', { status: 401 });
+  }
+
+  const interaction = parseInteraction(rawBody);
+  if (!interaction) return ephemeral(UNSUPPORTED_MESSAGE);
+  if (interaction.type === PING) return json({ type: PONG_RESPONSE });
+  if (interaction.type !== APPLICATION_COMMAND) return ephemeral(UNSUPPORTED_MESSAGE);
+
+  const question = findQuestion(interaction);
+  if (question === undefined || typeof interaction.token !== 'string') return ephemeral(UNSUPPORTED_MESSAGE);
+
+  if (!isAllowed('discord', userIdOf(interaction), env)) return ephemeral(REFUSAL_MESSAGE);
+
+  ctx.waitUntil(answerAndEdit(env, interaction.token, question));
+  return json({ type: DEFERRED_CHANNEL_MESSAGE });
 }
