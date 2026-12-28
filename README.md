@@ -2,7 +2,11 @@
 
 **A read-only Google Drive Q&A bot for Telegram, Slack and Discord that you can share with a team without sharing your personal AI agent.**
 
-**What problem does it solve?** General AI agents can already read your Drive, but they carry broad powers (terminal, email, every file), so you cannot safely hand one to a client or a team; this bot answers questions from one shared folder and can do nothing else. **What did I build?** A TypeScript Cloudflare Worker with no runtime dependencies that verifies Telegram, Slack and Discord request signatures, checks a deny-by-default allowlist, reads one folder through a read-only Google service account, and asks Groq (OpenRouter as fallback) behind prompt-injection defenses mapped to OWASP LLM01:2025. **How do I know it works?** 231 automated tests (real HMAC and Ed25519 signatures, external APIs mocked) run in CI, every code commit passed an AI code review plus an independent security verification, and the one critical finding, a regex that a hostile document could stall, was reproduced, fixed and pinned by a test; it has not yet been run against the live platforms.
+**What problem does it solve?** General AI agents can already read your Drive, but they carry broad powers (terminal, email, every file), so you cannot safely hand one to a client or a team; this bot answers questions from one shared folder and can do nothing else. 
+
+**What did I build?** A TypeScript Cloudflare Worker with no runtime dependencies that verifies Telegram, Slack and Discord request signatures, checks a deny-by-default allowlist, reads one folder through a read-only Google service account, and asks Groq (OpenRouter as fallback) behind prompt-injection defenses mapped to OWASP LLM01:2025. 
+
+**How do I know it works?** 231 automated tests (real HMAC and Ed25519 signatures, external APIs mocked) run in CI, every code commit passed an AI code review plus an independent security verification, and the one critical finding, a regex that a hostile document could stall, was reproduced, fixed and pinned by a test; it has not yet been run against the live platforms.
 
 ## How it works
 
