@@ -28,12 +28,13 @@ Branch: `feat/scoped-drive-bot`. Delivery strategy: `ask-on-risk`. Test runner: 
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S1 (router, health, 404/401 shape), S6 (project, wrangler, CI), S8 | worker A | pending | |
-| T2 | S2, S3, S4, S5, S8 (core: guard, Drive, model, answer pipeline) | worker A (after T1) | pending | |
-| T3 | S1 Telegram, S2, S8, S6 webhook script | worker B (parallel) | pending | |
-| T4 | S1 Slack, S2, S8 | worker C (parallel) | pending | |
-| T5 | S1 Discord, S2, S8, S6 command script | worker D (parallel) | pending | |
-| T6 | S7 (README, threat model, setup docs, license) | parent or worker | pending | |
+| T1 | S1 (router, health, 404/401 shape), S6 (project, wrangler, CI), S8 | worker A | done | f3dc2bc (reviewed, approved) |
+| T2 | S2, S3, S4, S5, S8 (core: guard, Drive, model, answer pipeline) | worker A (after T1) | done | c173daa, efa86b6, b9304f6 (each reviewed, approved) |
+| T3 | S1 Telegram, S2, S8, S6 webhook script | worker B (parallel) | done | 29688b2 |
+| T4 | S1 Slack, S2, S8 | worker C (parallel) | done | 2d23091 |
+| T5 | S1 Discord, S2, S8, S6 command script | worker D (parallel) | done | b374a07 (+ router test 0d63a4a) |
+| T6 | S7 (README, threat model, setup docs, license) | worker F (parallel with T7) | pending | |
+| T7 | S2, S3, S4, S5, S8 hardening from verify and review findings (L6) | worker E (parallel with T6) | pending | |
 
 Forecast: about 1,800 authored changed lines. Slice boundaries: T1+T2, T3-T5, T6.
 
@@ -42,4 +43,6 @@ Forecast: about 1,800 authored changed lines. Slice boundaries: T1+T2, T3-T5, T6
 - **L1** (2026-12-28, user, verbatim): "cambo de enfoque hagamoslo realizable hoy. Para telegram, slack y discord seria posible?"
 - **L2** (2026-12-28, user decisions): repo "Repo nuevo (recomendado)"; hosting "Cloudflare Workers (recomendado)"; scope "Núcleo + las tres plataformas".
 - **L3** (2026-12-28, research, sources in session): Vercel Chat SDK rejected (no Workers support documented; Discord messages need a Vercel Pro cron). Three thin raw adapters instead. Workers Free: 10 ms CPU, 50 subrequests, `waitUntil` up to 30 s, KV 1,000 writes/day (so no KV rate limiting). Drive export cap 10 MB; Sheets CSV exports the first sheet only.
+- **L5** (2026-12-28) T1+T2 committed in 753f403. Worker RED: 7 core test files failing on missing modules; router test had no observed RED (written after code). Parent rerun GREEN: `npm run typecheck` exit 0; `npm test` 8 files, 63 tests passed in 1.1 s. `wrangler deploy --dry-run` built. Keyword search: up to 4 non-stopword terms, one retry with the longest term (assumption, spec silent). Model timeout simulated, not exercised.
+- **L6** (2026-12-28) Core split into 4 commits because native review refused the single commit (`lens_context_budget_exceeded`); trees identical to 753f403. Native review approved f3dc2bc, c173daa, efa86b6, b9304f6 with advisory findings only. Independent verify of 753f403: no critical or high; medium M1 redaction misses CRLF/re-wrapped/partial PEM and trimmed secrets, M2 whole-body read before cap (no Range), M3 allowlist only enforced by adapters; low L1 spaced/fullwidth delimiter variants, L2 `timingSafeEqual('', '')` true, L3 up to ~40 s model latency vs 30 s waitUntil and no Drive timeouts, L4 unknown platform falls through to the Discord list, L5 actions pinned by tag. Review advisories: silent Drive read and provider failures (log status only), router test mock lifecycle, empty-secret HMAC rejects. Adapters T3-T5: Telegram 18, Slack 34, Discord 19 tests; parent fixed router test (unconfigured env -> 404, configured unsigned -> 401). Full suite: 11 files, 135 tests passed, typecheck exit 0. Intermediate commits 29688b2..b374a07 fail the old router test until 0d63a4a.
 - **L4** Not in scope now (possible later): per-user rate limiting and audit log (D1), recursive folder walk, shared-drive flags, deploy workflow.
