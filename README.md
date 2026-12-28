@@ -2,7 +2,7 @@
 
 **A read-only Google Drive Q&A bot for Telegram, Slack and Discord that you can hand to other people without handing them your personal agent.**
 
-Scoped Drive Bot is a Cloudflare Worker that answers questions from the documents in one shared Google Drive folder, and does nothing else. Each platform sends signed webhooks to the Worker; the Worker verifies the signature, checks a per-platform allowlist of user IDs (an empty list allows nobody), searches only the direct children of one folder through a read-only service account, and asks Groq (OpenRouter as fallback) to answer from those documents with no tools and no write action. The test suite has 135 tests in 11 files, all passing under Node with Drive, model and platform APIs mocked at `fetch`; they use real HMAC and Ed25519 signatures and prove the deterministic parts (signature checks, deny by default, folder scoping, prompt construction, secret redaction), but they cannot prove that a model obeys its prompt, and nothing has been run yet against live Telegram, Slack, Discord or Drive, or inside the Workers runtime (workerd). An independent security review found issues (redaction edge cases, read size caps, Drive timeouts) that are being fixed now, so treat the repository as a reviewed prototype, not a deployed service. For a reviewer, it shows least-privilege design, request signature verification for three different platforms, prompt-injection defenses mapped to OWASP LLM01:2025, and test-first development with an independent security review.
+Scoped Drive Bot is a Cloudflare Worker that answers questions from the documents in one shared Google Drive folder, and does nothing else. Each platform sends signed webhooks to the Worker; the Worker verifies the signature, checks a per-platform allowlist of user IDs (an empty list allows nobody), searches only the direct children of one folder through a read-only service account, and asks Groq (OpenRouter as fallback) to answer from those documents with no tools and no write action. The test suite has 229 tests in 12 files, all passing under Node with Drive, model and platform APIs mocked at `fetch`; they use real HMAC and Ed25519 signatures and prove the deterministic parts (signature checks, deny by default, folder scoping, prompt construction, secret redaction), but they cannot prove that a model obeys its prompt, and nothing has been run yet against live Telegram, Slack, Discord or Drive, or inside the Workers runtime (workerd). An independent security verification and per-commit code review found issues (redaction edge cases, unbounded reads, missing deadlines, and a regular expression that could backtrack exponentially on hostile documents); they are fixed and pinned by tests, but treat the repository as a reviewed prototype, not a deployed service. For a reviewer, it shows least-privilege design, request signature verification for three different platforms, prompt-injection defenses mapped to OWASP LLM01:2025, and test-first development with an independent security review.
 
 ## Why not just use a general agent
 
@@ -24,7 +24,7 @@ Request lifecycle:
 3. The adapter acknowledges inside the platform's deadline (Slack 200, Discord deferred type 5, Telegram 200) and continues in `ctx.waitUntil`.
 4. The core searches direct children of `DRIVE_FOLDER_ID` and reads at most 3 files, within per-file and total character caps.
 5. The core wraps each document in a nonce-delimited block, redacts secrets, and asks the model, which gets no tools.
-6. The core redacts secrets from the answer, the adapter shortens it to the platform limit (neutralizing Slack broadcast mentions, disabling Discord pings) and posts it. Failures send a fixed generic error.
+6. The core redacts secrets from the answer, the adapter shortens it to the platform limit (making Slack mentions and links inert, disabling Discord pings) and posts it. Failures send a fixed generic error.
 
 Other routes: `GET /health` returns `ok`; a platform whose secrets are not set returns 404 on its route.
 
@@ -37,7 +37,9 @@ Full analysis in [docs/threat-model.md](docs/threat-model.md). In short:
 - **Deny by default.** Allowlists are per platform; missing, blank or empty means nobody.
 - **One folder.** The query is scoped to the folder, user text is escaped, and every result's `parents` is checked again.
 - **Untrusted documents.** Fixed system prompt, per-request nonce delimiters, delimiter neutralization, no tools, and secret redaction on input and output.
-- **Secrets stay out of logs.** Adapters log at most an HTTP status, never tokens or message text.
+- **Authorization by construction.** The core only answers with an `Authorized` value that `authorize()` issues after the allowlist check, so an adapter cannot skip it.
+- **Bounded work.** Drive reads stop at 32 KB, oversized files are skipped, and one 28 s budget covers Drive and both model providers, inside the 30 s `waitUntil` limit.
+- **Secrets stay out of logs.** Failures log only non-sensitive facts (HTTP status, error class, provider name, file id), never tokens, questions, documents or answers.
 - **Residual risk is documented**, including that a model can still be misled into a wrong answer.
 
 ## Quick start
@@ -46,7 +48,7 @@ Prerequisites: Node 24, a Cloudflare account, a Google Cloud service account who
 
 ```sh
 npm ci
-npm test                          # 11 files, 135 tests at the time of writing
+npm test                          # 12 files, 229 tests at the time of writing
 cp .dev.vars.example .dev.vars    # fill in real values; the file is git-ignored
 npm run dev                       # wrangler dev
 ```
@@ -97,7 +99,7 @@ npm test            # vitest run
 npm run typecheck   # tsc --noEmit
 ```
 
-CI (`.github/workflows/ci.yml`) runs both on every push and pull request with Node 24. The current run is 11 files and 135 tests; the count will grow as hardening lands. The suites cover the router, the crypto helpers (RFC 4231 HMAC vector, Ed25519), the allowlist guard, service account auth, Drive search and caps, the model client with fallback, prompt construction against a malicious document, secret redaction, and each adapter (18 Telegram, 34 Slack, 19 Discord tests). Tests call the Worker's `fetch(request, env, ctx)` with signed requests and assert status, body and that rejected requests make no outbound call. Mocked boundaries: Drive, Google token endpoint, Groq, OpenRouter, and the Telegram, Slack and Discord APIs, all at `fetch`. Not covered: live services, the workerd runtime, and real model behavior.
+CI (`.github/workflows/ci.yml`) runs both on every push and pull request with Node 24. The current run is 12 files and 229 tests. The suites cover the router, the crypto helpers (RFC 4231 HMAC vector, Ed25519), the allowlist guard, service account auth, Drive search and caps, the model client with fallback, prompt construction against a malicious document, secret redaction, each adapter, and the security hardening suite (`test/core/security-extra.test.ts`: redaction variants, bounded reads, authorization, delimiter variants, deadlines, log content). Tests call the Worker's `fetch(request, env, ctx)` with signed requests and assert status, body and that rejected requests make no outbound call. Mocked boundaries: Drive, Google token endpoint, Groq, OpenRouter, and the Telegram, Slack and Discord APIs, all at `fetch`. Not covered: live services, the workerd runtime, and real model behavior.
 
 ## Known limitations
 
@@ -105,7 +107,7 @@ CI (`.github/workflows/ci.yml`) runs both on every push and pull request with No
 - Search lists the first 10 results and reads at most 3 files (8,000 characters each, 20,000 total).
 - Sheets are exported as CSV, which contains only the first sheet.
 - PDFs, images and other binary types are skipped. Readable types are Docs, Sheets, Slides, `text/*` and JSON.
-- Workers Free limits apply: 10 ms CPU, 50 subrequests (a request uses at most 6), `waitUntil` up to 30 s. Two model providers at a 20 s timeout each can exceed 30 s; Drive calls have no timeout yet (hardening in progress).
+- Workers Free limits apply: 10 ms CPU, 50 subrequests (a request uses at most 6), `waitUntil` up to 30 s. Drive and token calls time out after 5 s and the whole answer has a 28 s budget; questions over 1,000 characters are refused.
 - No rate limiting and no audit log.
 - Replies go to the chat or channel where the question was asked, so an allowed user can expose answers to others in that place.
 - Not yet run against live services.
