@@ -1,0 +1,132 @@
+import type { Env } from '../env';
+import { getAccessToken } from './google-auth';
+
+const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
+
+export const MAX_FILES = 3;
+export const MAX_FILE_CHARS = 8000;
+export const MAX_TOTAL_CHARS = 20000;
+const LIST_PAGE_SIZE = 10;
+const MAX_KEYWORDS = 4;
+
+export interface DriveFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  parents?: string[];
+}
+
+export interface DriveDocument {
+  id: string;
+  name: string;
+  mimeType: string;
+  text: string;
+}
+
+const EXPORT_TYPES: Record<string, string> = {
+  'application/vnd.google-apps.document': 'text/plain',
+  'application/vnd.google-apps.spreadsheet': 'text/csv', // first sheet only
+  'application/vnd.google-apps.presentation': 'text/plain',
+};
+
+const STOPWORDS = new Set(
+  (
+    'a an and are as at be by can do does for from how i in is it of on or the this that to was what when where which who why will with you your ' +
+    'el la los las un una unos unas de del y o en es son que como cual cuando donde quien por para con se su sus al lo'
+  ).split(' '),
+);
+
+/** Escapes a value for use inside single quotes in a Drive query. */
+export function escapeQueryValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/** Up to MAX_KEYWORDS distinct non-stopword words from the question, in order. */
+export function extractKeywords(question: string): string[] {
+  const seen = new Set<string>();
+  const words: string[] = [];
+  for (const raw of question.split(/\s+/)) {
+    const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    const lower = word.toLowerCase();
+    if (word.length < 2 || STOPWORDS.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    words.push(word);
+    if (words.length === MAX_KEYWORDS) break;
+  }
+  return words;
+}
+
+function isReadable(mimeType: string): boolean {
+  return mimeType in EXPORT_TYPES || mimeType.startsWith('text/') || mimeType === 'application/json';
+}
+
+/**
+ * Searches ONLY direct children of DRIVE_FOLDER_ID and reads up to MAX_FILES of them (S3).
+ * Worst case subrequests: 1 token + 2 list + 3 reads = 6 (Workers Free allows 50).
+ */
+export async function searchAndReadDocuments(question: string, env: Env): Promise<DriveDocument[]> {
+  const token = await getAccessToken(env);
+  const folderId = env.DRIVE_FOLDER_ID;
+
+  const keywords = extractKeywords(question);
+  const fallbackTerms = question.trim().slice(0, 100);
+  const terms = keywords.length > 0 ? keywords.join(' ') : fallbackTerms;
+  if (terms === '') return [];
+
+  let files = await listFiles(terms, folderId, token);
+  if (files.length === 0 && keywords.length > 1) {
+    // Drive ANDs the terms; retry with the single most specific (longest) keyword.
+    const longest = [...keywords].sort((a, b) => b.length - a.length)[0]!;
+    files = await listFiles(longest, folderId, token);
+  }
+
+  // Defense in depth: never read a file the folder does not directly contain.
+  const candidates = files
+    .filter((f) => Array.isArray(f.parents) && f.parents.includes(folderId) && isReadable(f.mimeType))
+    .slice(0, MAX_FILES);
+
+  const texts = await Promise.all(candidates.map((file) => readFile(file, token)));
+
+  const documents: DriveDocument[] = [];
+  let remaining = MAX_TOTAL_CHARS;
+  candidates.forEach((file, i) => {
+    const text = texts[i];
+    if (text === null || text === undefined || remaining <= 0) return;
+    const clipped = text.slice(0, Math.min(MAX_FILE_CHARS, remaining));
+    if (clipped.trim() === '') return;
+    remaining -= clipped.length;
+    documents.push({ id: file.id, name: file.name, mimeType: file.mimeType, text: clipped });
+  });
+  return documents;
+}
+
+async function listFiles(terms: string, folderId: string, token: string): Promise<DriveFile[]> {
+  const q = `'${escapeQueryValue(folderId)}' in parents and trashed = false and fullText contains '${escapeQueryValue(terms)}'`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id,name,mimeType,parents)',
+    pageSize: String(LIST_PAGE_SIZE),
+  });
+  const response = await fetch(`${DRIVE_API}?${params}`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`Drive search failed: ${response.status}`);
+  const data = (await response.json()) as { files?: DriveFile[] };
+  return Array.isArray(data.files) ? data.files : [];
+}
+
+/** Returns null when the file cannot be read (it is then skipped). */
+async function readFile(file: DriveFile, token: string): Promise<string | null> {
+  const id = encodeURIComponent(file.id);
+  const exportType = EXPORT_TYPES[file.mimeType];
+  const url = exportType
+    ? `${DRIVE_API}/${id}/export?${new URLSearchParams({ mimeType: exportType })}`
+    : `${DRIVE_API}/${id}?alt=media`;
+  try {
+    const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    if (!response.ok) return null;
+    return await response.text();
+  } catch {
+    return null;
+  }
+}
