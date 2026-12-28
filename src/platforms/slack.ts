@@ -1,10 +1,136 @@
+import { answerQuestion } from '../core/answer';
+import { hmacSha256Hex, timingSafeEqual } from '../core/crypto';
+import { isAllowed, REFUSAL_MESSAGE } from '../core/guard';
 import type { Env } from '../env';
 
-// Placeholder: replaced by the slack adapter task.
-export async function handleSlack(
-  _request: Request,
-  _env: Env,
-  _ctx: ExecutionContext,
-): Promise<Response> {
-  return new Response('not configured', { status: 404 });
+const POST_MESSAGE_URL = 'https://slack.com/api/chat.postMessage';
+const MAX_SKEW_SECONDS = 300;
+const MAX_TEXT_LENGTH = 3900;
+const TRUNCATION_MARKER = '\n[answer truncated]';
+const GENERIC_ERROR_MESSAGE = 'Sorry, something went wrong while answering. Please try again later.';
+
+interface SlackEvent {
+  type?: unknown;
+  channel_type?: unknown;
+  user?: unknown;
+  bot_id?: unknown;
+  subtype?: unknown;
+  text?: unknown;
+  channel?: unknown;
+  ts?: unknown;
+  thread_ts?: unknown;
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string';
+
+/**
+ * Slack Events API endpoint (S1, S2). Order: configured -> signature -> retry/challenge
+ * -> event filter -> allowlist -> answer. Returns 200 immediately and replies from
+ * ctx.waitUntil. Never logs tokens or message contents.
+ */
+export async function handleSlack(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const signingSecret = env.SLACK_SIGNING_SECRET;
+  const botToken = env.SLACK_BOT_TOKEN;
+  if (!signingSecret || !botToken) return new Response('not configured', { status: 404 });
+
+  const rawBody = await request.text();
+  if (!(await isValidSignature(request, rawBody, signingSecret))) {
+    return new Response('invalid request signature', { status: 401 });
+  }
+
+  // Slack retries when it did not get a 200 within 3 s; answering again would duplicate replies.
+  if (request.headers.has('x-slack-retry-num')) return new Response('ok', { status: 200 });
+
+  let payload: { type?: unknown; challenge?: unknown; event?: SlackEvent };
+  try {
+    const parsed: unknown = JSON.parse(rawBody);
+    if (typeof parsed !== 'object' || parsed === null) throw new Error('not an object');
+    payload = parsed;
+  } catch {
+    return new Response('bad request', { status: 400 });
+  }
+
+  if (payload.type === 'url_verification' && isString(payload.challenge)) {
+    return Response.json({ challenge: payload.challenge });
+  }
+  if (payload.type !== 'event_callback' || typeof payload.event !== 'object' || payload.event === null) {
+    return new Response('ok', { status: 200 });
+  }
+
+  const target = replyTarget(payload.event);
+  if (!target) return new Response('ok', { status: 200 });
+  const { user, channel, threadTs, text } = target;
+
+  if (!isAllowed('slack', user, env)) {
+    ctx.waitUntil(postMessage(botToken, channel, REFUSAL_MESSAGE, threadTs));
+    return new Response('ok', { status: 200 });
+  }
+
+  const question = text.replace(/<@[A-Z0-9]+(\|[^>]*)?>/g, '').trim();
+  if (question === '') return new Response('ok', { status: 200 });
+
+  ctx.waitUntil(reply(env, botToken, channel, threadTs, question));
+  return new Response('ok', { status: 200 });
+}
+
+interface ReplyTarget {
+  user: string;
+  channel: string;
+  threadTs: string | undefined;
+  text: string;
+}
+
+/** Returns the user message to answer, or null for anything the bot must ignore. */
+function replyTarget(event: SlackEvent): ReplyTarget | null {
+  const isMention = event.type === 'app_mention';
+  const isDirectMessage = event.type === 'message' && event.channel_type === 'im';
+  if (!isMention && !isDirectMessage) return null;
+  if (event.bot_id !== undefined || event.subtype !== undefined) return null;
+  if (!isString(event.user) || !isString(event.channel) || !isString(event.text) || event.text.trim() === '') return null;
+  // Mentions reply in a thread; DMs reply in the conversation.
+  const threadTs = isMention ? (isString(event.thread_ts) ? event.thread_ts : isString(event.ts) ? event.ts : undefined) : undefined;
+  return { user: event.user, channel: event.channel, threadTs, text: event.text };
+}
+
+async function reply(env: Env, botToken: string, channel: string, threadTs: string | undefined, question: string): Promise<void> {
+  let text: string;
+  try {
+    text = prepareOutgoingText(await answerQuestion(question, env));
+  } catch {
+    text = GENERIC_ERROR_MESSAGE;
+  }
+  await postMessage(botToken, channel, text, threadTs);
+}
+
+/** v0 signature check with a 5 minute replay window. */
+async function isValidSignature(request: Request, rawBody: string, signingSecret: string): Promise<boolean> {
+  const signature = request.headers.get('x-slack-signature');
+  const timestamp = request.headers.get('x-slack-request-timestamp');
+  if (!signature || !timestamp || !/^\d+$/.test(timestamp)) return false;
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SECONDS) return false;
+  const expected = `v0=${await hmacSha256Hex(signingSecret, `v0:${timestamp}:${rawBody}`)}`;
+  return timingSafeEqual(signature, expected);
+}
+
+/**
+ * Model output must never ping people: turn Slack special mentions (<!channel>, <!here>,
+ * <!everyone>, <!subteam^ID|...>) into inert text, then cap the length.
+ */
+function prepareOutgoingText(text: string): string {
+  const inert = text.replace(/<!([^>|^]*)[^>]*>/g, (_match, name: string) => `[${name}]`);
+  if (inert.length <= MAX_TEXT_LENGTH) return inert;
+  return inert.slice(0, MAX_TEXT_LENGTH - TRUNCATION_MARKER.length) + TRUNCATION_MARKER;
+}
+
+/** Slack answers 200 with ok:false on API errors; neither that nor a network failure may throw. */
+async function postMessage(botToken: string, channel: string, text: string, threadTs: string | undefined): Promise<void> {
+  try {
+    await fetch(POST_MESSAGE_URL, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${botToken}`, 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ channel, text, thread_ts: threadTs }),
+    });
+  } catch {
+    // Nothing safe to do: logging could expose message content.
+  }
 }

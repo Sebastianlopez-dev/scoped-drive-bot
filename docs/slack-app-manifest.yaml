@@ -1,0 +1,24 @@
+# Slack app manifest for scoped-drive-bot.
+# Replace <worker> with your Worker subdomain before creating the app.
+display_information:
+  name: Scoped Drive Bot
+  description: Read-only answers from one shared Google Drive folder.
+features:
+  bot_user:
+    display_name: Drive Bot
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - im:history
+      - chat:write
+settings:
+  event_subscriptions:
+    request_url: https://<worker>.workers.dev/slack/events
+    bot_events:
+      - app_mention
+      - message.im
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
