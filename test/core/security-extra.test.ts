@@ -319,6 +319,14 @@ describe('L1 delimiter variants', () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
+  it('stays linear on a run of BOM characters, which both \\s and the invisible class match', () => {
+    const started = performance.now();
+    neutralizeDelimiters('<' + '﻿'.repeat(32) + 'x', NONCE);
+    neutralizeDelimiters('</' + '﻿'.repeat(32) + 'x', NONCE);
+    neutralizeDelimiters('＜' + '﻿'.repeat(100_000) + 'x', NONCE);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('leaves unrelated angle brackets and the word "document" alone', () => {
     expect(neutralizeDelimiters('a < b and the document says <b>bold</b>', NONCE)).toBe('a < b and the document says <b>bold</b>');
   });

@@ -17,7 +17,9 @@ export function systemPrompt(nonce: string): string {
 
 // Zero-width and direction marks (U+200B-U+200F) and the BOM (U+FEFF) can hide inside a tag.
 const INVISIBLE = '[\\u200B-\\u200F\\uFEFF]';
-const GAP = `(?:\\s|${INVISIBLE})*`;
+// One character class, never an alternation: \s already contains U+FEFF, and an overlapping
+// alternation backtracks exponentially on a run of BOM characters.
+const GAP = '[\\s\\u200B-\\u200F\\uFEFF]*';
 /** "document" with optional invisible characters between its letters. */
 const DOCUMENT_WORD = [...'document'].join(`${INVISIBLE}*`);
 /** "<" or fullwidth "＜", optional "/" or fullwidth "／", then the word, tolerating spaces and invisible characters. */
