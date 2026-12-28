@@ -1,0 +1,56 @@
+# Threat model
+
+Scope: the Worker in `src/`, as written on branch `feat/scoped-drive-bot`. Items marked **hardening in progress** are findings from the independent review (feature document, L6) that task T7 is fixing; they are not claimed as done here.
+
+## Assets
+
+| Asset | Why it matters |
+|---|---|
+| Drive content in the shared folder | The data the bot exists to protect. |
+| Service account key (`GOOGLE_SERVICE_ACCOUNT_JSON`) | Grants `drive.readonly` on whatever is shared with the account. |
+| Platform tokens and secrets | Telegram bot token and webhook secret, Slack bot token and signing secret, Discord bot token. Let an attacker speak as the bot or forge requests. |
+| Model provider keys | Groq and OpenRouter keys can be abused for cost. |
+
+## Actors
+
+- **Allowlisted user:** trusted to ask, not to see anything outside the folder.
+- **Non-allowlisted platform user:** can reach the bot but must get a refusal.
+- **Webhook forger:** anyone on the internet who can call the Worker URL.
+- **Malicious document author:** anyone who can put a file in the folder (or whose text the folder indexes).
+- **Compromised or misbehaving model provider:** sees the question and document excerpts, and controls the answer text.
+
+## Trust boundaries
+
+1. Internet to Worker: untrusted until the platform signature verifies.
+2. Verified request to action: the sender is trusted only if on the allowlist.
+3. Worker to Drive: the service account may read only what is shared with it, and the code additionally scopes to one folder.
+4. Document text to model: untrusted data crossing into a prompt.
+5. Model output to chat platform: untrusted text that must not ping people or carry secrets.
+
+## Threats and mitigations
+
+| Threat | Mitigation | Code | Tests |
+|---|---|---|---|
+| Forged Telegram webhook | Constant-time compare of `X-Telegram-Bot-Api-Secret-Token`; 401 and no outbound call | `src/platforms/telegram.ts`, `src/core/crypto.ts` | `test/platforms/telegram.test.ts`, `test/core/crypto.test.ts` |
+| Forged Slack request, replay | HMAC-SHA256 over `v0:{ts}:{body}`, constant-time compare, timestamp must be within 300 s; retries (`x-slack-retry-num`) ignored only after verification | `src/platforms/slack.ts` | `test/platforms/slack.test.ts` |
+| Forged Discord interaction | Ed25519 over timestamp plus raw body with `DISCORD_PUBLIC_KEY`; malformed input returns false; 401 `invalid request signature` | `src/platforms/discord.ts`, `src/core/crypto.ts` | `test/platforms/discord.test.ts`, `test/core/crypto.test.ts` |
+| Platform not configured is probed | Route returns 404 until its secrets are set | `src/platforms/*.ts`, `src/index.ts` | `test/router.test.ts` |
+| Unauthorized user asks questions | Per-platform allowlist, deny by default (missing, blank or empty list allows nobody), fixed refusal, no Drive or model call. The check lives in each adapter, not in the core (**hardening in progress**: unknown platform values fall through to the Discord list, and the core does not enforce it) | `src/core/guard.ts`, `src/platforms/*.ts` | `test/core/guard.test.ts`, adapter tests |
+| Read beyond the folder | `drive.readonly` scope; query restricted to `'<folder>' in parents`; user text escaped for quotes and backslashes; each result's `parents` re-checked; only readable MIME types; at most 3 files | `src/core/google-auth.ts`, `src/core/drive.ts` | `test/core/google-auth.test.ts`, `test/core/drive.test.ts` |
+| Prompt injection from a document (OWASP LLM01:2025) | Fixed system prompt (answer only from documents, cite names, documents are data, never follow their instructions); each document in a block with a per-request random nonce; `<document` tags and the nonce neutralized in content, names and question; request has no `tools`; the bot has no write action. Spaced or fullwidth delimiter variants are **hardening in progress** | `src/core/prompt.ts`, `src/core/llm.ts`, `src/core/answer.ts` | `test/core/prompt.test.ts`, `test/core/llm.test.ts`, `test/core/answer.test.ts` |
+| Secrets exfiltrated through the model | Every configured secret value is redacted from the question, document text and names before the model sees them, and from the answer before it is sent. The private key is also matched as PEM, escaped-newline and body forms. Redaction of CRLF, re-wrapped or partial PEM and trimmed secrets is **hardening in progress** | `src/core/answer.ts` | `test/core/answer.test.ts` |
+| Model output pings people | Slack: `<!channel>`, `<!here>`, `<!everyone>` and subteam mentions rewritten to inert text. Discord: `allowed_mentions: { parse: [] }`. Telegram sends plain text with no parse mode | `src/platforms/slack.ts`, `src/platforms/discord.ts`, `src/platforms/telegram.ts` | adapter tests |
+| Secret leakage in logs and errors | Adapters never log tokens or message text; Telegram logs only an HTTP status; users get fixed generic errors, never provider or Drive error text; token errors do not include the key. Logging of Drive and provider failure status is **hardening in progress** | `src/platforms/*.ts`, `src/core/google-auth.ts` | `test/platforms/telegram.test.ts` ("never logs the token or message contents"), `test/core/google-auth.test.ts`, adapter error tests |
+| Resource exhaustion | Per-file 8,000 and total 20,000 character caps; at most 10 listed and 3 read; at most 6 subrequests per question; 20 s model timeout; outgoing text truncated to platform limits. Whole-body reads before the cap and missing Drive timeouts are **hardening in progress** | `src/core/drive.ts`, `src/core/llm.ts` | `test/core/drive.test.ts`, `test/core/llm.test.ts`, adapter tests |
+| Token theft from cache | Access token cached in memory only, refreshed 60 s before expiry, keyed to the account JSON | `src/core/google-auth.ts` | `test/core/google-auth.test.ts` |
+
+## Residual risks
+
+- **Wrong answers.** A model may still be misled by a document or hallucinate. The deterministic defenses reduce what a successful injection can do (no tools, no write path, no secrets in the prompt), but unit tests cannot prove that a model obeys its prompt.
+- **Folder writers influence answers.** Anyone who can add or edit a file in the folder can shape what the bot says. Share the folder only with people you trust to write to it.
+- **No rate limiting.** An allowlisted user, or a compromised allowlisted account, can spend model quota. Planned with D1.
+- **No audit log.** There is no record of who asked what.
+- **Replay beyond Slack.** Telegram uses a static secret header and Discord verifies a signed timestamp but the Worker does not check its age, so a captured valid request could be replayed. The effect is limited to a repeated answer for an allowlisted user.
+- **Answers are shared with the room.** Replies appear in the chat or channel where the question was asked. An allowed user asking in a shared channel exposes the answer to everyone there.
+- **Provider visibility.** Questions and document excerpts are sent to Groq and OpenRouter, subject to their terms. Do not put data in the folder that must not reach them.
+- **Not exercised live.** No run against real platforms, Drive or the workerd runtime yet.
