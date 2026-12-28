@@ -1,14 +1,29 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import worker from '../src/index';
 import { makeCtx, makeEnv, mockFetch } from './helpers';
 
-const call = (path: string, method: string) => {
+const call = (path: string, method: string, env = makeEnv()) => {
   const { ctx } = makeCtx();
-  return worker.fetch(new Request('https://bot.example' + path, { method }), makeEnv(), ctx);
+  return worker.fetch(new Request('https://bot.example' + path, { method }), env, ctx);
 };
 
+// Every platform secret unset: each adapter must report itself as not configured.
+const unconfiguredEnv = () =>
+  makeEnv({
+    TELEGRAM_BOT_TOKEN: undefined,
+    TELEGRAM_WEBHOOK_SECRET: undefined,
+    SLACK_BOT_TOKEN: undefined,
+    SLACK_SIGNING_SECRET: undefined,
+    DISCORD_APPLICATION_ID: undefined,
+    DISCORD_PUBLIC_KEY: undefined,
+    DISCORD_BOT_TOKEN: undefined,
+  });
+
 describe('router', () => {
-  const mock = mockFetch([]);
+  let mock: ReturnType<typeof mockFetch>;
+  beforeEach(() => {
+    mock = mockFetch([]);
+  });
   afterEach(() => mock.restore());
 
   it('GET /health returns 200 ok', async () => {
@@ -33,11 +48,19 @@ describe('router', () => {
     }
   });
 
-  it('platform stubs return 404 not configured and make no outbound call', async () => {
+  it('unconfigured platforms return 404 not configured and make no outbound call', async () => {
     for (const path of ['/telegram', '/slack/events', '/discord/interactions']) {
-      const res = await call(path, 'POST');
+      const res = await call(path, 'POST', unconfiguredEnv());
       expect(res.status, path).toBe(404);
       expect(await res.text(), path).toBe('not configured');
+    }
+    expect(mock.calls).toEqual([]);
+  });
+
+  it('configured platforms reject unsigned requests with 401 and make no outbound call', async () => {
+    for (const path of ['/telegram', '/slack/events', '/discord/interactions']) {
+      const res = await call(path, 'POST');
+      expect(res.status, path).toBe(401);
     }
     expect(mock.calls).toEqual([]);
   });
