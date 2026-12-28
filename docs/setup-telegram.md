@@ -30,7 +30,7 @@ npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 npx wrangler secret put TELEGRAM_ALLOWED_USER_IDS
 ```
 
-Deploy the Worker (`npm run deploy`) so it is reachable at `https://<worker>.workers.dev`.
+Deploy the Worker (`npm run deploy`) so it is reachable at `https://scoped-drive-bot.<subdomain>.workers.dev`.
 
 ## 5. Register the webhook
 
@@ -38,7 +38,7 @@ Put the token and webhook secret in an untracked `.dev.vars` file
 (`TELEGRAM_BOT_TOKEN=...`, `TELEGRAM_WEBHOOK_SECRET=...`), then run:
 
 ```sh
-node --env-file=.dev.vars scripts/set-telegram-webhook.mjs https://<worker>.workers.dev
+node --env-file=.dev.vars scripts/set-telegram-webhook.mjs https://scoped-drive-bot.<subdomain>.workers.dev
 ```
 
 It prints `ok: true` on success and never prints the token. It drops pending updates and

@@ -34,6 +34,8 @@ Branch: `feat/scoped-drive-bot`. Delivery strategy: `ask-on-risk`. Test runner: 
 | T4 | S1 Slack, S2, S8 | worker C (parallel) | done | 2d23091 (reviewed, approved) |
 | T5 | S1 Discord, S2, S8, S6 command script | worker D (parallel) | done | b374a07 (reviewed, approved) + router test 0d63a4a (assessed, not due) |
 | T6 | S7 (README, threat model, setup docs, license) | worker F (parallel with T7) | done; refresh counts and "hardening in progress" after T7 | 5a1a40a |
+| T8 | S7, S8 AI-slop cleanup: comments, separators, dashes, emojis, filler (L12) | worker G (parallel with T9) | in progress | |
+| T9 | S6, S7 step-by-step deploy guide per service (L12) | worker H (parallel with T8) | in progress | |
 | T7 | S2, S3, S4, S5, S8 hardening from verify and review findings (L6) | worker E (parallel with T6) | done | 846dd13 + correction 399cf3b (reviewed: correction required, then approved); docs refreshed after |
 
 Forecast: about 1,800 authored changed lines. Slice boundaries: T1+T2, T3-T5, T6.
@@ -50,4 +52,5 @@ Forecast: about 1,800 authored changed lines. Slice boundaries: T1+T2, T3-T5, T6
 - **L9** (2026-12-28) Closure: all tasks done. Not verified: live platforms, Drive, workerd runtime, CPU time. Delivery: local branch only; push and GitHub repo creation await the user.
 - **L10** (2026-12-28, user, verbatim): "yes ! create by me and remember the readme must be maximun in 60 lines and first parragrph must answer 3 indispensable questions for recuiters". S7 rewritten; README cut to 55 lines with the three questions as bold lead-ins; configuration table, limits and testing detail moved to docs/configuration.md. User approved creating the public GitHub repo under their account.
 - **L11** (2026-12-28) Published: public repo https://github.com/Sebastianlopez-dev/scoped-drive-bot created with the user's approval; feature branch pushed, then pushed as `main` and set as default (user chose "Push it as main (recommended)"). Range 780a074..cabf0df assessed passive before push. First CI run 52349244008 green in 17 s (checkout@v7, setup-node@v7, npm ci, typecheck, test), which also confirms the v7 action tags exist.
+- **L12** (2026-12-28, user, verbatim): "check all the code, find  and find AI slope - Long comments inecesaries - Long dashes - Dashes and emojies; create a paso a paso para la etapas. Que debe tener usted en cloudflare En telegram En slack en discord ...". Scan: 0 em/en dashes, 1 emoji (test data), 30 decorative separator comments in tests, comment-heavy files (guard 21/73, answer 25/176, slack 25/168, crypto 20/80). Tasks T8 (slop cleanup, no behavior change) and T9 (docs/deploy-guide.md) launched in parallel.
 - **L4** Not in scope now (possible later): per-user rate limiting and audit log (D1), recursive folder walk, shared-drive flags, deploy workflow.

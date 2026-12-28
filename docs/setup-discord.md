@@ -24,16 +24,17 @@ The bot is a slash command, `/ask question:<text>`. Discord sends each use to yo
 ```sh
 npx wrangler secret put DISCORD_APPLICATION_ID
 npx wrangler secret put DISCORD_PUBLIC_KEY
-npx wrangler secret put DISCORD_BOT_TOKEN
 npx wrangler secret put DISCORD_ALLOWED_USER_IDS
 ```
+
+Keep `DISCORD_BOT_TOKEN` in `.dev.vars` only: the command script in step 6 uses it, the Worker does not.
 
 For local runs, put the same names in `.dev.vars` (it is git-ignored).
 
 ## 5. Deploy and set the endpoint
 
 1. `npm run deploy`.
-2. On **General Information**, set **Interactions Endpoint URL** to `https://<worker>.workers.dev/discord/interactions`.
+2. On **General Information**, set **Interactions Endpoint URL** to `https://scoped-drive-bot.<subdomain>.workers.dev/discord/interactions`.
 3. Discord sends a signed PING to validate it. The URL is only saved if the Worker answers correctly, which also proves `DISCORD_PUBLIC_KEY` is right.
 
 ## 6. Register the command

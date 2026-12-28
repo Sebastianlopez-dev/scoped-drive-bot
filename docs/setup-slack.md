@@ -7,8 +7,9 @@ allowlist and the single Drive folder are designed for a small trusted group.
 
 1. Open <https://api.slack.com/apps> and choose **Create New App**, then **From a manifest**.
 2. Pick your workspace and paste `docs/slack-app-manifest.yaml`.
-3. Replace `<worker>` in `request_url` with your Worker subdomain. If the Worker is not
-   deployed yet, deploy first (`npx wrangler deploy`) so the URL exists.
+3. Replace `<subdomain>` in `request_url` with your workers.dev subdomain. Slack checks this URL
+   right away, and the check fails until `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` are set on
+   the Worker (step 4). If it fails now, set them and click **Retry** under **Event Subscriptions**.
 
 The manifest requests only `app_mentions:read`, `im:history` and `chat:write`,
 subscribes to `app_mention` and `message.im`, and leaves Socket Mode off.
