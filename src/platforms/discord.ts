@@ -13,7 +13,6 @@ const UNSUPPORTED_MESSAGE = 'Unsupported command. Use /ask with a question.';
 const GENERIC_ERROR_MESSAGE = 'Something went wrong while answering. Please try again later.';
 const EMPTY_ANSWER_MESSAGE = 'The model returned an empty answer. Please try again.';
 
-// Interaction and response types (Discord docs).
 const PING = 1;
 const APPLICATION_COMMAND = 2;
 const PONG_RESPONSE = 1;
@@ -36,7 +35,7 @@ function ephemeral(content: string): Response {
   return json({ type: CHANNEL_MESSAGE, data: { content, flags: EPHEMERAL } });
 }
 
-/** Keeps the reply within Discord's 2000 character limit, marking the cut. */
+// Discord's limit is 2000 characters.
 function fitToLimit(text: string): string {
   if (text.length <= MAX_CONTENT) return text;
   let end = MAX_CONTENT - TRUNCATION_MARKER.length;
@@ -54,7 +53,7 @@ function findQuestion(interaction: Interaction): string | undefined {
   return undefined;
 }
 
-/** Replaces the deferred "thinking..." message. allowed_mentions.parse=[] stops any ping from model output. */
+// allowed_mentions.parse=[] stops any ping from model output.
 async function editOriginal(env: Env, token: string, content: string): Promise<void> {
   const url = `${DISCORD_API}/webhooks/${env.DISCORD_APPLICATION_ID}/${token}/messages/@original`;
   const response = await fetch(url, {
@@ -66,7 +65,7 @@ async function editOriginal(env: Env, token: string, content: string): Promise<v
   if (!response.ok) console.warn(`discord edit failed: status=${response.status}`);
 }
 
-/** True when there is nothing visible to send (Discord rejects empty content). */
+// Discord rejects empty content.
 const isBlank = (text: string): boolean => /^[\s\u200B-\u200F\uFEFF]*$/.test(text);
 
 async function answerAndEdit(env: Env, auth: Authorized, token: string, question: string): Promise<void> {

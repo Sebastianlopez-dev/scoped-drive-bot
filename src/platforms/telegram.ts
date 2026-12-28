@@ -4,7 +4,7 @@ import { timingSafeEqual } from '../core/crypto';
 import { errorClass } from '../core/log';
 import { authorize, REFUSAL_MESSAGE, type Authorized } from '../core/guard';
 
-/** Telegram rejects messages longer than 4096 characters. */
+// Telegram rejects messages longer than 4096 characters.
 const TELEGRAM_MAX_LENGTH = 4096;
 const TRUNCATION_MARKER = '\n\n[answer truncated]';
 const HELP_MESSAGE =
@@ -19,7 +19,6 @@ interface TelegramMessage {
   text?: string;
 }
 
-/** Cuts to the Telegram limit without splitting a surrogate pair, appending a marker. */
 function truncateForTelegram(text: string): string {
   if (text.length <= TELEGRAM_MAX_LENGTH) return text;
   let end = TELEGRAM_MAX_LENGTH - TRUNCATION_MARKER.length;

@@ -6,11 +6,9 @@ export interface ChatMessage {
   content: string;
 }
 
-/** Per provider attempt. */
 export const LLM_TIMEOUT_MS = 20_000;
-/** All providers together: Groq plus the fallback must fit the 30 s waitUntil budget with room to reply. */
+// Groq plus the fallback must fit the 30 s waitUntil budget with room to reply.
 export const LLM_DEADLINE_MS = 25_000;
-/** Replies are cut to a few thousand characters by the adapters anyway. */
 export const LLM_MAX_TOKENS = 2048;
 
 interface Provider {
@@ -41,15 +39,9 @@ function configuredProviders(env: Env): Provider[] {
   return providers;
 }
 
-/**
- * OpenAI-compatible chat completion (S5). Groq first, then OpenRouter on non-2xx,
- * network error, timeout, or an empty answer. The request never contains `tools`:
- * the model cannot take any action (S4).
- *
- * One deadline covers all providers: `deadlineAt` (epoch ms, default now + LLM_DEADLINE_MS).
- * Each attempt gets min(LLM_TIMEOUT_MS, time left); no attempt starts after the deadline.
- * Failures are logged as provider name plus HTTP status or error class, nothing else.
- */
+// Groq first, then OpenRouter on non-2xx, network error, timeout or empty answer (S5).
+// The request never contains `tools`: the model cannot take any action (S4).
+// One deadline covers all providers; no attempt starts after it.
 export async function chatCompletion(
   messages: ChatMessage[],
   env: Env,

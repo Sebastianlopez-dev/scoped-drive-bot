@@ -2,17 +2,12 @@ import type { Env } from '../env';
 
 export type Platform = 'telegram' | 'slack' | 'discord';
 
-/** Sent to verified users who are not on the allowlist. */
 export const REFUSAL_MESSAGE = 'Sorry, you are not authorized to use this bot.';
 
 declare const authorizedBrand: unique symbol;
 
-/**
- * Proof that a user passed the allowlist (S2). The only way to obtain one is authorize();
- * answerQuestion() demands it, so an adapter cannot reach Drive or the model by forgetting
- * the check. The type is branded and every issued value is also tracked at runtime, so a
- * forged object, a copy, or a cast does not pass assertAuthorized().
- */
+// Proof of an allowlist pass (S2): only authorize() issues one, and issued values are tracked
+// at runtime, so a forged object, a copy or a cast fails assertAuthorized().
 export interface Authorized {
   readonly [authorizedBrand]: true;
   readonly platform: Platform;
@@ -20,12 +15,7 @@ export interface Authorized {
 
 const issued = new WeakSet<object>();
 
-/**
- * Allowlist check (S2). Deny by default: a missing, empty or blank list allows nobody,
- * and so does an unknown platform.
- *
- * Prefer authorize(): it returns the value answerQuestion() requires.
- */
+// Deny by default: a missing, empty or blank list allows nobody, nor does an unknown platform.
 export function isAllowed(platform: Platform, userId: string, env: Env): boolean {
   const id = userId.trim();
   if (id === '') return false;
@@ -51,21 +41,16 @@ export function isAllowed(platform: Platform, userId: string, env: Env): boolean
     .includes(id);
 }
 
-/**
- * CONTRACT FOR ADAPTERS: verify the request signature first, then call authorize().
- * On null reply REFUSAL_MESSAGE (no Drive or model call); otherwise pass the value to
- * answerQuestion(). Returns null for anyone outside the allowlist.
- */
+// Adapter contract: verify the request signature first, then call authorize(). On null reply
+// REFUSAL_MESSAGE with no Drive or model call; otherwise pass the value to answerQuestion().
 export function authorize(platform: Platform, userId: string, env: Env): Authorized | null {
   if (!isAllowed(platform, userId, env)) return null;
-  // SAFETY: Authorized's brand has no runtime representation; the value is only valid because it is
-  // registered in `issued` right below, and assertAuthorized() checks that registry, not the shape.
+  // SAFETY: the brand has no runtime form; validity comes from the `issued` registry, not the shape.
   const value = Object.freeze({ platform }) as unknown as Authorized;
   issued.add(value);
   return value;
 }
 
-/** Throws unless `value` was issued by authorize() in this isolate. */
 export function assertAuthorized(value: unknown): asserts value is Authorized {
   if (typeof value !== 'object' || value === null || !issued.has(value)) {
     throw new Error('Not authorized');

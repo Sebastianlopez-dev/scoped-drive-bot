@@ -1,15 +1,7 @@
-/** Web Crypto helpers shared by every platform adapter. No dependencies. */
-
 const encoder = new TextEncoder();
 
-/**
- * Constant-time string comparison over UTF-8 bytes. The loop always covers the longer
- * input, so run time follows the longer input and does not reveal where the first
- * difference is. The length of the inputs themselves is not hidden.
- *
- * Returns false when either side is empty: an empty value is never a valid secret or
- * signature, so "" === "" must not authenticate anything.
- */
+// Constant time: the loop always covers the longer input, so timing does not reveal the
+// first difference (lengths are not hidden). Empty is never a valid secret, so "" === "" is false.
 export function timingSafeEqual(a: string, b: string): boolean {
   const x = encoder.encode(a);
   const y = encoder.encode(b);
@@ -27,7 +19,6 @@ export function bytesToHex(bytes: ArrayBuffer | Uint8Array): string {
   return Array.from(view, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Returns null if the input is not an even-length hex string. */
 export function hexToBytes(hex: string): Uint8Array | null {
   if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
   const out = new Uint8Array(hex.length / 2);
@@ -37,11 +28,7 @@ export function hexToBytes(hex: string): Uint8Array | null {
   return out;
 }
 
-/**
- * Lower-case hex HMAC-SHA256 of `message` keyed with `secret` (both UTF-8).
- * Rejects with Error('HMAC secret must not be empty') for an empty secret (Web Crypto
- * refuses zero-length keys). Adapters answer 404 before this point when a secret is unset.
- */
+// Web Crypto refuses zero-length keys; adapters answer 404 before this when a secret is unset.
 export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   if (secret === '') throw new Error('HMAC secret must not be empty');
   const key = await crypto.subtle.importKey(
@@ -54,10 +41,7 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
   return bytesToHex(await crypto.subtle.sign('HMAC', key, encoder.encode(message)));
 }
 
-/**
- * Verifies an Ed25519 signature (hex public key, hex signature) over a UTF-8
- * message. Returns false on any malformed input; never throws.
- */
+// Never throws: any malformed input is simply an invalid signature.
 export async function verifyEd25519(
   publicKeyHex: string,
   signatureHex: string,
@@ -74,7 +58,6 @@ export async function verifyEd25519(
   }
 }
 
-/** 128 random bits as 32 hex chars. */
 export function randomNonce(): string {
   return bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
 }

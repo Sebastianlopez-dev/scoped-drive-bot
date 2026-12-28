@@ -3,7 +3,7 @@ import type { ChatMessage } from './llm';
 
 const MAX_NAME_CHARS = 200;
 
-/** Fixed rules (S4). The nonce lets the model tell the real closing tag from a forged one. */
+// The nonce lets the model tell the real closing tag from a forged one (S4).
 export function systemPrompt(nonce: string): string {
   return [
     'You answer questions about the user\'s Google Drive documents.',
@@ -15,23 +15,15 @@ export function systemPrompt(nonce: string): string {
   ].join('\n');
 }
 
-// Zero-width and direction marks (U+200B-U+200F) and the BOM (U+FEFF) can hide inside a tag.
 const INVISIBLE = '[\\u200B-\\u200F\\uFEFF]';
-// One character class, never an alternation: \s already contains U+FEFF, and an overlapping
-// alternation backtracks exponentially on a run of BOM characters.
+// One character class, not an alternation: an overlapping one backtracks exponentially on BOMs.
 const GAP = '[\\s\\u200B-\\u200F\\uFEFF]*';
-/** "document" with optional invisible characters between its letters. */
 const DOCUMENT_WORD = [...'document'].join(`${INVISIBLE}*`);
-/** "<" or fullwidth "＜", optional "/" or fullwidth "／", then the word, tolerating spaces and invisible characters. */
-// Each GAP is followed by a different required character ("/" or "d"), so matching stays linear on long runs of spaces.
+// Each GAP is followed by a different required character ("/" or "d"), so matching stays linear.
 const DELIMITER = new RegExp(`[<＜]${GAP}(?:([/／])${GAP})?${DOCUMENT_WORD}`, 'gi');
 
-/**
- * Makes text safe to place inside a document block: rewrites any "<document" or
- * "</document" tag (any case) including variants with spaces, line breaks, zero-width
- * characters or fullwidth "＜" "／" inside the tag, turns the fullwidth "＞" into "&gt;",
- * and removes every occurrence of the per-request nonce.
- */
+// Rewrites "<document" / "</document" tags, including spaced, zero-width and fullwidth
+// variants, and strips the per-request nonce so text cannot forge a closing tag.
 export function neutralizeDelimiters(text: string, nonce: string): string {
   let out = text.replace(DELIMITER, (_match, slash: string | undefined) => `&lt;${slash ? '/' : ''}document`);
   out = out.replace(/＞/g, '&gt;');
@@ -44,7 +36,6 @@ function safeName(name: string, nonce: string): string {
   return neutralizeDelimiters(flat.slice(0, MAX_NAME_CHARS), nonce);
 }
 
-/** Builds the system + user messages. `nonce` must be fresh per request (randomNonce()). */
 export function buildMessages(question: string, documents: DriveDocument[], nonce: string): ChatMessage[] {
   const blocks = documents.map(
     (doc) =>

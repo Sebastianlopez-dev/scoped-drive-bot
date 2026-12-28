@@ -1,8 +1,5 @@
-// Registers the global /ask slash command for the Discord application.
-// Usage: node --env-file=.dev.vars scripts/register-discord-command.mjs
-// Needs DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN in the environment.
-// PUT replaces the application's global commands with exactly this list, so it is safe to re-run.
-// Prints only the HTTP status and command names, never the token.
+// Registers the global /ask command. Usage: node --env-file=.dev.vars scripts/register-discord-command.mjs
+// PUT replaces all global commands with this list, so it is safe to re-run.
 
 const applicationId = process.env.DISCORD_APPLICATION_ID;
 const botToken = process.env.DISCORD_BOT_TOKEN;

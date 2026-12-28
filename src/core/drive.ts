@@ -7,11 +7,11 @@ const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
 export const MAX_FILES = 3;
 export const MAX_FILE_CHARS = 8000;
 export const MAX_TOTAL_CHARS = 20000;
-/** Bytes consumed from any single read: 8,000 chars is at most 32,000 UTF-8 bytes. */
+// 8,000 chars is at most 32,000 UTF-8 bytes.
 export const MAX_READ_BYTES = 32_768;
-/** Non-Google files larger than this are skipped without a read (Drive reports `size`). */
+// Larger non-Google files are skipped without a read (Drive reports `size`).
 export const MAX_SOURCE_BYTES = 2_000_000;
-/** Per Drive request; the token call has its own. Keeps the pipeline inside the 30 s waitUntil. */
+// Keeps the pipeline inside the 30 s waitUntil.
 export const DRIVE_TIMEOUT_MS = 5_000;
 const LIST_PAGE_SIZE = 10;
 const MAX_KEYWORDS = 4;
@@ -21,7 +21,6 @@ export interface DriveFile {
   name: string;
   mimeType: string;
   parents?: string[];
-  /** Bytes, as a decimal string; only present for non-Google files. */
   size?: string;
 }
 
@@ -45,12 +44,10 @@ const STOPWORDS = new Set(
   ).split(' '),
 );
 
-/** Escapes a value for use inside single quotes in a Drive query. */
 export function escapeQueryValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-/** Up to MAX_KEYWORDS distinct non-stopword words from the question, in order. */
 export function extractKeywords(question: string): string[] {
   const seen = new Set<string>();
   const words: string[] = [];
@@ -69,17 +66,14 @@ function isReadable(mimeType: string): boolean {
   return mimeType in EXPORT_TYPES || mimeType.startsWith('text/') || mimeType === 'application/json';
 }
 
-/** True for a non-Google file whose reported size exceeds the limit. A missing size is not skipped (Range bounds the read). */
+// A missing size is not skipped: Range bounds the read.
 function isTooLarge(file: DriveFile): boolean {
   if (file.mimeType in EXPORT_TYPES || file.size === undefined) return false;
   const size = Number(file.size);
   return Number.isFinite(size) && size > MAX_SOURCE_BYTES;
 }
 
-/**
- * Searches ONLY direct children of DRIVE_FOLDER_ID and reads up to MAX_FILES of them (S3).
- * Worst case subrequests: 1 token + 2 list + 3 reads = 6 (Workers Free allows 50).
- */
+// Searches ONLY direct children of DRIVE_FOLDER_ID (S3). Worst case 6 subrequests (limit 50).
 export async function searchAndReadDocuments(question: string, env: Env): Promise<DriveDocument[]> {
   const token = await getAccessToken(env);
   const folderId = env.DRIVE_FOLDER_ID;
@@ -132,10 +126,7 @@ async function listFiles(terms: string, folderId: string, token: string): Promis
   return Array.isArray(data.files) ? data.files : [];
 }
 
-/**
- * Returns null when the file cannot be read (it is then skipped). Logs only the file id and
- * the HTTP status or error class: never the token, URL, file name or content.
- */
+// Null means skipped. Logs only the file id and status or error class, never token, URL or content.
 async function readFile(file: DriveFile, token: string): Promise<string | null> {
   const id = encodeURIComponent(file.id);
   const exportType = EXPORT_TYPES[file.mimeType];
@@ -159,7 +150,6 @@ async function readFile(file: DriveFile, token: string): Promise<string | null> 
   }
 }
 
-/** Reads at most `maxBytes` of the body, cancels the rest, and never decodes a half character. */
 async function readBounded(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();

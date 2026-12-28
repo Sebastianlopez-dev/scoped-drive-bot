@@ -24,11 +24,8 @@ interface SlackEvent {
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
-/**
- * Slack Events API endpoint (S1, S2). Order: configured -> signature -> retry/challenge
- * -> event filter -> allowlist -> answer. Returns 200 immediately and replies from
- * ctx.waitUntil. Never logs tokens or message contents.
- */
+// Order: configured, signature, retry/challenge, event filter, allowlist, answer (S1, S2).
+// Returns 200 at once and replies from ctx.waitUntil.
 export async function handleSlack(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const signingSecret = env.SLACK_SIGNING_SECRET;
   const botToken = env.SLACK_BOT_TOKEN;
@@ -83,7 +80,6 @@ interface ReplyTarget {
   text: string;
 }
 
-/** Returns the user message to answer, or null for anything the bot must ignore. */
 function replyTarget(event: SlackEvent): ReplyTarget | null {
   const isMention = event.type === 'app_mention';
   const isDirectMessage = event.type === 'message' && event.channel_type === 'im';
@@ -106,7 +102,6 @@ async function reply(env: Env, auth: Authorized, botToken: string, channel: stri
   await postMessage(botToken, channel, text, threadTs);
 }
 
-/** v0 signature check with a 5 minute replay window. */
 async function isValidSignature(request: Request, rawBody: string, signingSecret: string): Promise<boolean> {
   const signature = request.headers.get('x-slack-signature');
   const timestamp = request.headers.get('x-slack-request-timestamp');
@@ -116,15 +111,8 @@ async function isValidSignature(request: Request, rawBody: string, signingSecret
   return timingSafeEqual(signature, expected);
 }
 
-/**
- * Model output must never ping people or smuggle links: turn Slack control tokens into inert
- * text, then cap the length.
- *  - <!channel>, <!here>, <!everyone>, <!subteam^ID|...>  -> [channel] ...
- *  - <@U123> / <@W123|name>                               -> [@U123]
- *  - <#C123> / <#C123|name>                               -> [#C123] / [#name]
- *  - <https://x|text> / <https://x>                       -> text (https://x) / https://x
- * Other angle brackets (<b>, a < b) are left alone: Slack does not treat them as control tokens.
- */
+// Model output must never ping people or smuggle links: control tokens (<!channel>, <@U1>,
+// <#C1>, <https://x|text>) become inert text. Other angle brackets are not control tokens.
 function prepareOutgoingText(text: string): string {
   const inert = text.replace(/<([^<>\n]*)>/g, (match: string, inner: string) => {
     const bar = inner.indexOf('|');
@@ -141,11 +129,8 @@ function prepareOutgoingText(text: string): string {
   return inert.slice(0, MAX_TEXT_LENGTH - TRUNCATION_MARKER.length) + TRUNCATION_MARKER;
 }
 
-/**
- * Slack answers 200 with ok:false on API errors; neither that nor a network failure may throw.
- * Failures are logged as HTTP status, a plain Slack error code, or an error class: never the
- * token, channel, message text or any other response text.
- */
+// Slack answers 200 with ok:false on API errors; neither that nor a network failure may throw.
+// Log only status, Slack error code or error class, never token, channel or message text.
 async function postMessage(botToken: string, channel: string, text: string, threadTs: string | undefined): Promise<void> {
   try {
     const response = await fetch(POST_MESSAGE_URL, {

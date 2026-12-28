@@ -1,7 +1,4 @@
-/**
- * T7 hardening tests (S2, S3, S4, S5, S8): findings from the independent verification
- * and native review of the first implementation.
- */
+// Hardening tests (S2, S3, S4, S5, S8).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../../src/index';
 import {
@@ -42,22 +39,18 @@ const MESSAGES: ChatMessage[] = [
 const ok = (content: string) => jsonResponse({ choices: [{ message: { role: 'assistant', content } }] });
 const readCalls = (mock: FetchMock) => mock.calls.filter((c) => c.url.includes('/drive/v3/files/'));
 
-/** A fetch that never answers until its signal aborts. */
 const hangUntilAborted: Route['respond'] = (call) =>
   new Promise<Response>((_resolve, reject) => {
     call.signal!.addEventListener('abort', () => reject(call.signal!.reason));
   });
 
-// ---------------------------------------------------------------------------
-// M1: redaction
-// ---------------------------------------------------------------------------
+// Redaction
 describe('M1 redactSecrets: variants of the same secret', () => {
   async function keyEnv() {
     const sa = await getSharedServiceAccount();
     const body = sa.privateKeyPem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
     return { sa, body, env: makeEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: sa.json }) };
   }
-  /** True when any 16-character run of the key body survives in `text` (ignoring line breaks). */
   const leaks = (text: string, body: string) => {
     const flat = text.replace(/\s/g, '');
     for (let i = 0; i + 16 <= body.length; i++) if (flat.includes(body.slice(i, i + 16))) return true;
@@ -123,9 +116,7 @@ describe('M1 redactSecrets: variants of the same secret', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// M2: bounded reads
-// ---------------------------------------------------------------------------
+// Bounded reads
 describe('M2 bounded Drive reads', () => {
   let mock: FetchMock;
   beforeEach(() => resetTokenCache());
@@ -237,9 +228,7 @@ describe('M2 bounded Drive reads', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// M3 / L4: authorization by construction
-// ---------------------------------------------------------------------------
+// Authorization by construction
 describe('M3 authorization is required by answerQuestion', () => {
   let mock: FetchMock;
   beforeEach(() => resetTokenCache());
@@ -289,9 +278,7 @@ describe('authorize and L4 unknown platform', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// L1: delimiter variants
-// ---------------------------------------------------------------------------
+// Delimiter variants
 describe('L1 delimiter variants', () => {
   const NONCE = 'abc123nonce';
   it.each([
@@ -341,9 +328,7 @@ describe('L1 delimiter variants', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// L2: crypto
-// ---------------------------------------------------------------------------
+// Crypto
 describe('L2 crypto', () => {
   it('timingSafeEqual is false when either side is empty, including both', () => {
     expect(timingSafeEqual('', '')).toBe(false);
@@ -378,9 +363,7 @@ describe('L2 adapters treat an empty secret as not configured (404, no outbound 
   });
 });
 
-// ---------------------------------------------------------------------------
-// L3: deadlines and caps
-// ---------------------------------------------------------------------------
+// Deadlines and caps
 describe('L3 request caps and deadlines', () => {
   let mock: FetchMock;
   beforeEach(() => resetTokenCache());
@@ -534,9 +517,7 @@ describe('L3 request caps and deadlines', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Observability: warn lines carry only non-sensitive facts
-// ---------------------------------------------------------------------------
+// Warn lines carry only non-sensitive facts
 describe('observability', () => {
   let mock: FetchMock;
   let warn: ReturnType<typeof vi.spyOn>;
@@ -617,9 +598,7 @@ describe('observability', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Test hygiene: one mock at a time
-// ---------------------------------------------------------------------------
+// One mock at a time
 describe('mockFetch lifecycle', () => {
   it('refuses a second mock while one is installed, and restore() is idempotent', () => {
     const first = mockFetch([]);

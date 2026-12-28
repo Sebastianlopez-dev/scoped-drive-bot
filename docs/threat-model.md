@@ -1,6 +1,6 @@
 # Threat model
 
-Scope: the Worker in `src/`, as written on branch `feat/scoped-drive-bot`. Findings from the independent verification and code review (feature document, L6) were fixed in task T7 (commits 846dd13 and 399cf3b) and are pinned in `test/core/security-extra.test.ts`.
+Scope: the Worker in `src/` on branch `feat/scoped-drive-bot`. Findings from the independent verification and code review (feature document, L6) were fixed in task T7 (commits 846dd13 and 399cf3b) and are pinned in `test/core/security-extra.test.ts`.
 
 ## Assets
 
@@ -46,7 +46,7 @@ Scope: the Worker in `src/`, as written on branch `feat/scoped-drive-bot`. Findi
 
 ## Residual risks
 
-- **Wrong answers.** A model may still be misled by a document or hallucinate. The deterministic defenses reduce what a successful injection can do (no tools, no write path, no secrets in the prompt), but unit tests cannot prove that a model obeys its prompt.
+- **Wrong answers.** A model may still be misled by a document or hallucinate. The defenses limit what a successful injection can do (no tools, no write path, no secrets in the prompt), but tests cannot prove that a model obeys its prompt.
 - **Folder writers influence answers.** Anyone who can add or edit a file in the folder can shape what the bot says. Share the folder only with people you trust to write to it.
 - **No rate limiting.** An allowlisted user, or a compromised allowlisted account, can spend model quota. Planned with D1.
 - **No audit log.** There is no record of who asked what.

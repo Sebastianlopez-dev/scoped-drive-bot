@@ -1,33 +1,13 @@
-/**
- * Shared test utilities. Adapter tests (Telegram, Slack, Discord) reuse these.
- *
- * Typical use:
- *   const env = await makeWorkingEnv();            // env with a usable fake service account
- *   const { ctx, flush } = makeCtx();
- *   const mock = mockFetch(standardBackendRoutes({ ... }));
- *   afterEach(() => mock.restore());               // also fails the test on unexpected URLs
- *   const res = await worker.fetch(request, env, ctx);
- *   await flush();                                 // await everything given to ctx.waitUntil
- *   expect(mock.calls.map((c) => c.url)).toEqual([...]);
- */
 import { vi } from 'vitest';
 import type { Env } from '../src/env';
 import { authorize, type Authorized } from '../src/core/guard';
-
-// ---------------------------------------------------------------------------
-// Hex helpers
-// ---------------------------------------------------------------------------
 
 export function toHex(bytes: ArrayBuffer | Uint8Array): string {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   return Array.from(view, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// ---------------------------------------------------------------------------
-// Env
-// ---------------------------------------------------------------------------
-
-/** Fake values only. The service account key is NOT usable: see makeWorkingEnv. */
+// The service account key here is not usable: see makeWorkingEnv.
 export const FAKE_SECRETS = {
   TELEGRAM_BOT_TOKEN: '123456:fake-telegram-token',
   TELEGRAM_WEBHOOK_SECRET: 'fake-telegram-webhook-secret',
@@ -58,22 +38,15 @@ export function makeEnv(overrides: Partial<Env> = {}): Env {
   };
 }
 
-/** A real authorization for the default telegram test user (1001), as an adapter would obtain it. */
 export function authFor(env: Env): Authorized {
   const auth = authorize('telegram', '1001', env);
   if (!auth) throw new Error('authFor: user 1001 is not on the telegram allowlist of this env');
   return auth;
 }
 
-// ---------------------------------------------------------------------------
-// ExecutionContext
-// ---------------------------------------------------------------------------
-
 export interface TestCtx {
   ctx: ExecutionContext;
-  /** Promises handed to ctx.waitUntil, in order. */
   promises: Promise<unknown>[];
-  /** Await every promise given to waitUntil (including ones added while waiting). */
   flush(): Promise<void>;
 }
 
@@ -99,14 +72,9 @@ export function makeCtx(): TestCtx {
   };
 }
 
-// ---------------------------------------------------------------------------
-// fetch mock
-// ---------------------------------------------------------------------------
-
 export interface RecordedCall {
   url: string;
   method: string;
-  /** Header names are lower-cased. */
   headers: Record<string, string>;
   body: string;
   signal: AbortSignal | undefined;
@@ -114,19 +82,15 @@ export interface RecordedCall {
 }
 
 export interface Route {
-  /** The route applies when the request URL contains this substring. */
   match: string;
-  /** Optional: also require this HTTP method (upper case). */
   method?: string;
   respond(call: RecordedCall): Response | Promise<Response>;
 }
 
 export interface FetchMock {
-  /** Every call, in order, including unexpected ones. */
   calls: RecordedCall[];
-  /** Calls that matched no route (the mock answers them with a thrown error). */
   unexpected: RecordedCall[];
-  /** Restore global fetch. Throws if any unexpected URL was requested. */
+  /** Throws if any unexpected URL was requested. */
   restore(): void;
 }
 
@@ -141,18 +105,12 @@ export function textResponse(text: string, status = 200): Response {
   return new Response(text, { status, headers: { 'content-type': 'text/plain' } });
 }
 
-/**
- * Stubs global fetch. Routes are checked in order; the first whose `match` is a
- * substring of the URL (and whose method matches, if given) answers. A call that
- * matches nothing is recorded in `unexpected`, makes fetch reject, and makes
- * restore() throw so the test fails even if the code under test swallows errors.
- */
+// An unmatched call makes restore() throw, so a test fails even if the code under test swallows errors.
 let activeMock: FetchMock | undefined;
 
 export function mockFetch(routes: Route[]): FetchMock {
-  // A mock left installed (for example one created while the describe block is collected, then
-  // restored by the first afterEach) would let later tests run against a stale or real fetch and
-  // make "no outbound call" assertions meaningless. One mock at a time, restored before the next.
+  // A mock left installed would let later tests hit a stale or real fetch and make
+  // "no outbound call" assertions meaningless: one mock at a time.
   if (activeMock) throw new Error('mockFetch: the previous mock was not restored (call restore() in afterEach)');
   const calls: RecordedCall[] = [];
   const unexpected: RecordedCall[] = [];
@@ -207,16 +165,10 @@ export function mockFetch(routes: Route[]): FetchMock {
   return mock;
 }
 
-// ---------------------------------------------------------------------------
-// Fake service account (RSA) and working env
-// ---------------------------------------------------------------------------
-
 export interface TestServiceAccount {
-  /** Value for env.GOOGLE_SERVICE_ACCOUNT_JSON. */
   json: string;
   clientEmail: string;
   privateKeyPem: string;
-  /** Verify RS256 signatures made by the bot. */
   publicKey: CryptoKey;
 }
 
@@ -256,26 +208,19 @@ export async function makeServiceAccount(
 
 let sharedServiceAccount: Promise<TestServiceAccount> | undefined;
 
-/** One generated key per test file (RSA generation is slow-ish). */
+// One key per test file: RSA generation is slow.
 export function getSharedServiceAccount(): Promise<TestServiceAccount> {
   sharedServiceAccount ??= makeServiceAccount();
   return sharedServiceAccount;
 }
 
-/** makeEnv with a service account whose private key really works. */
 export async function makeWorkingEnv(overrides: Partial<Env> = {}): Promise<Env> {
   const sa = await getSharedServiceAccount();
   return makeEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: sa.json, ...overrides });
 }
 
-// ---------------------------------------------------------------------------
-// Ed25519 key pair (sign fake Discord requests)
-// ---------------------------------------------------------------------------
-
 export interface TestEd25519 {
-  /** 64 hex chars, the format of DISCORD_PUBLIC_KEY. */
   publicKeyHex: string;
-  /** Returns the signature as hex. */
   sign(message: string): Promise<string>;
 }
 
@@ -294,32 +239,21 @@ export async function makeEd25519(): Promise<TestEd25519> {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Backend routes: Google token, Drive and Groq, for end-to-end adapter tests
-// ---------------------------------------------------------------------------
-
 export interface DriveFixture {
   id: string;
   name: string;
   mimeType: string;
-  /** Defaults to [env.DRIVE_FOLDER_ID] given via `folderId`. */
   parents?: string[];
-  /** Content returned by export or alt=media. */
   content: string;
 }
 
 export interface BackendOptions {
   folderId?: string;
   files?: DriveFixture[];
-  /** Model answer returned by Groq. */
   answer?: string;
 }
 
-/**
- * Routes for token endpoint, Drive list/export/media and Groq chat completions.
- * Requires an env from makeWorkingEnv() with GROQ_API_KEY set. Put your own
- * platform routes (e.g. api.telegram.org) before or after these.
- */
+// Needs an env from makeWorkingEnv() with GROQ_API_KEY set.
 export function standardBackendRoutes(options: BackendOptions = {}): Route[] {
   const folderId = options.folderId ?? 'folder-123';
   const files = options.files ?? [];

@@ -22,7 +22,6 @@ const FILES = [{ id: 'h', name: 'handbook.txt', mimeType: 'text/plain', content:
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-/** Builds a request signed exactly as Slack does. */
 async function signed(
   payload: unknown,
   opts: { secret?: string; timestamp?: string; headers?: Record<string, string>; rawBody?: string } = {},

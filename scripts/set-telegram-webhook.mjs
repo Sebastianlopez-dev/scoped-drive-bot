@@ -1,7 +1,6 @@
-// Registers the Worker as the Telegram webhook (Node 24, no dependencies).
+// Registers the Worker as the Telegram webhook.
 // Usage: node --env-file=.dev.vars scripts/set-telegram-webhook.mjs https://<worker>.workers.dev
-// Reads TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and PUBLIC_BASE_URL (or the first argument).
-// Prints only ok/description. The token is never printed.
+// The base URL can also come from PUBLIC_BASE_URL.
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;

@@ -258,7 +258,6 @@ describe('telegram adapter', () => {
   });
 });
 
-// Native review of the adapter: truncation boundary and failure logging.
 describe('telegram boundary and logging', () => {
   let mock: FetchMock;
   afterEach(() => {
@@ -304,7 +303,6 @@ describe('telegram boundary and logging', () => {
   });
 });
 
-// Preserve: router behavior touched by the real handler (method check lives in the router).
 describe('telegram route', () => {
   it('GET /telegram is still 405', async () => {
     const mock = mockFetch([]);

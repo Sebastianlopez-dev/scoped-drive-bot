@@ -19,12 +19,11 @@ const SECRET_KEYS = [
   'OPENROUTER_API_KEY',
 ] as const;
 
-/** Smallest run of the private key body that is redacted on its own (a PEM line is 64 characters). */
+// Smallest run of the private key body redacted on its own (a PEM line is 64 characters).
 const KEY_WINDOW = 16;
 
 interface KeyMaterial {
   pem: string;
-  /** Every KEY_WINDOW-character run of the base64 body. */
   windows: Set<string>;
 }
 let keyMemo: KeyMaterial | undefined;
@@ -38,7 +37,6 @@ function keyMaterial(pem: string): KeyMaterial {
   return keyMemo;
 }
 
-/** The service account private key, if the JSON has a usable one. */
 function privateKeyOf(env: Env): string | undefined {
   try {
     const parsed = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON) as { private_key?: unknown };
@@ -49,7 +47,6 @@ function privateKeyOf(env: Env): string | undefined {
   return undefined;
 }
 
-/** Every non-empty secret value, in its raw and trimmed form, plus the private key in each form it could leak. */
 function secretValues(env: Env): string[] {
   const values = new Set<string>();
   const add = (value: string) => {
@@ -71,7 +68,7 @@ function secretValues(env: Env): string[] {
   return [...values].sort((a, b) => b.length - a.length);
 }
 
-/** Whitespace (the regex \\s set) and zero-width marks, without a regex call per character (CPU budget on Workers). */
+// Avoids a regex call per character (CPU budget on Workers).
 function isSpace(code: number): boolean {
   return (
     code === 0x20 ||
@@ -88,12 +85,8 @@ function isSpace(code: number): boolean {
   );
 }
 
-/**
- * Removes every KEY_WINDOW-character run of the private key body, however the text around it
- * is formatted: CRLF, another line width, literal "\\r\\n" escapes, or a single line. The text is
- * searched with whitespace and escaped line breaks squeezed out; positions map back to the
- * original so the rest of the text is untouched.
- */
+// Searches with whitespace and escaped line breaks squeezed out, so CRLF, other line widths and
+// one-line keys still match; positions map back so the rest of the text is untouched.
 function redactKeyBody(text: string, windows: Set<string>): string {
   if (text.length < KEY_WINDOW) return text;
   const squeezed: string[] = [];
@@ -131,7 +124,6 @@ function redactKeyBody(text: string, windows: Set<string>): string {
   return out + text.slice(cursor);
 }
 
-/** Replaces every secret value found in `text` with "[redacted]". */
 export function redactSecrets(text: string, env: Env): string {
   let out = text;
   for (const value of secretValues(env)) out = out.split(value).join(REDACTED);
@@ -143,20 +135,13 @@ export function redactSecrets(text: string, env: Env): string {
   return out;
 }
 
-/** Longest question accepted; longer ones get QUESTION_TOO_LONG_MESSAGE and no Drive or model call. */
 export const MAX_QUESTION_CHARS = 1000;
 export const QUESTION_TOO_LONG_MESSAGE = `Your question is too long. Please keep it under ${MAX_QUESTION_CHARS} characters.`;
-/** Whole pipeline budget (Drive + model), under the 30 s Workers waitUntil limit. */
+// Whole pipeline budget, under the 30 s Workers waitUntil limit.
 export const ANSWER_BUDGET_MS = 28_000;
 
-/**
- * Drive question answering pipeline: search -> prompt -> model -> redact.
- *
- * Requires an Authorized value, which only authorize() (core/guard.ts) can create after the
- * platform signature check: an adapter cannot call this without the allowlist decision.
- * Throws on missing authorization and on Drive/model failure; adapters should catch and
- * send a generic error message.
- */
+// Requires an Authorized value (only authorize() creates one), so no adapter can skip the
+// allowlist. Throws on missing authorization and on Drive/model failure; adapters send a generic error.
 export async function answerQuestion(question: string, env: Env, auth: Authorized): Promise<string> {
   assertAuthorized(auth);
   const startedAt = Date.now();

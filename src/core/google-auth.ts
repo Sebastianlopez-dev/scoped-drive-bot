@@ -2,13 +2,12 @@ import type { Env } from '../env';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
-/** The token exchange must not eat the 30 s waitUntil budget. */
+// The token exchange must not eat the 30 s waitUntil budget.
 export const TOKEN_TIMEOUT_MS = 5_000;
 const REFRESH_MARGIN_MS = 60_000;
 const encoder = new TextEncoder();
 
 interface CachedToken {
-  /** The service account JSON this token belongs to. */
   account: string;
   token: string;
   expiresAt: number;
@@ -16,16 +15,11 @@ interface CachedToken {
 
 let cached: CachedToken | undefined;
 
-/** Clears the module-level token cache (tests). */
 export function resetTokenCache(): void {
   cached = undefined;
 }
 
-/**
- * Access token for the read-only service account (S3). Signs an RS256 JWT with the
- * account key (Web Crypto, PKCS8) and exchanges it at the Google token endpoint.
- * Cached until 60 s before expiry.
- */
+// Read-only service account token (S3), cached until 60 s before expiry.
 export async function getAccessToken(env: Env): Promise<string> {
   const now = Date.now();
   if (cached && cached.account === env.GOOGLE_SERVICE_ACCOUNT_JSON && now < cached.expiresAt - REFRESH_MARGIN_MS) {
