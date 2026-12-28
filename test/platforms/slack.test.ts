@@ -363,11 +363,23 @@ describe('POST /slack/events', () => {
       expect(await answerWith('use <b>bold</b> when a < b > c')).toBe('use <b>bold</b> when a < b > c');
     });
 
+    it('leaves code generics and key:value text alone (only link schemes are rewritten)', async () => {
+      expect(await answerWith('use List<std::string> and <key:value> here')).toBe('use List<std::string> and <key:value> here');
+    });
+
     it('leaves no Slack control token in a mixed answer', async () => {
       const text = await answerWith('<!channel> <@U1> <@W2|x> <#C3> <#C4|y> <https://a.example|t> <https://b.example> end');
       expect(text).not.toMatch(/<[@#!]|<https?:/);
       expect(text).toContain('end');
     });
+  });
+
+  it('strips inbound mentions in linear time on hostile text', async () => {
+    mock = mockFetch([slackRoute(), ...standardBackendRoutes({ files: FILES, answer: 'ok' })]);
+    const started = performance.now();
+    const { flush } = await send(await signed(mention({ text: '<@UBOT> ' + '<@A|'.repeat(20_000) + 'vacation limit?' })));
+    await flush();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   describe('logging (native review)', () => {

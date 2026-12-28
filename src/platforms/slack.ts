@@ -68,7 +68,8 @@ export async function handleSlack(request: Request, env: Env, ctx: ExecutionCont
     return new Response('ok', { status: 200 });
   }
 
-  const question = text.replace(/<@[A-Z0-9]+(\|[^>]*)?>/g, '').trim();
+  // [^<>] keeps this linear: [^>] let a run of "<@A|" rescan the rest of the text from every start.
+  const question = text.replace(/<@[A-Z0-9]+(\|[^<>]*)?>/g, '').trim();
   if (question === '') return new Response('ok', { status: 200 });
 
   ctx.waitUntil(reply(env, auth, botToken, channel, threadTs, question));
@@ -132,7 +133,8 @@ function prepareOutgoingText(text: string): string {
     if (target.startsWith('!')) return `[${target.slice(1).split('^')[0]}]`;
     if (target.startsWith('@')) return `[@${target.slice(1)}]`;
     if (target.startsWith('#')) return `[#${label || target.slice(1)}]`;
-    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return label ? `${label} (${target})` : target;
+    // Only real link schemes: generic code such as List<std::string> or <key:value> stays as written.
+    if (/^(?:https?|mailto|tel|ftp):/i.test(target)) return label ? `${label} (${target})` : target;
     return match;
   });
   if (inert.length <= MAX_TEXT_LENGTH) return inert;
