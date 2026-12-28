@@ -1,6 +1,7 @@
 import { answerQuestion } from '../core/answer';
 import { hmacSha256Hex, timingSafeEqual } from '../core/crypto';
-import { isAllowed, REFUSAL_MESSAGE } from '../core/guard';
+import { errorClass } from '../core/log';
+import { authorize, REFUSAL_MESSAGE, type Authorized } from '../core/guard';
 import type { Env } from '../env';
 
 const POST_MESSAGE_URL = 'https://slack.com/api/chat.postMessage';
@@ -61,7 +62,8 @@ export async function handleSlack(request: Request, env: Env, ctx: ExecutionCont
   if (!target) return new Response('ok', { status: 200 });
   const { user, channel, threadTs, text } = target;
 
-  if (!isAllowed('slack', user, env)) {
+  const auth = authorize('slack', user, env);
+  if (!auth) {
     ctx.waitUntil(postMessage(botToken, channel, REFUSAL_MESSAGE, threadTs));
     return new Response('ok', { status: 200 });
   }
@@ -69,7 +71,7 @@ export async function handleSlack(request: Request, env: Env, ctx: ExecutionCont
   const question = text.replace(/<@[A-Z0-9]+(\|[^>]*)?>/g, '').trim();
   if (question === '') return new Response('ok', { status: 200 });
 
-  ctx.waitUntil(reply(env, botToken, channel, threadTs, question));
+  ctx.waitUntil(reply(env, auth, botToken, channel, threadTs, question));
   return new Response('ok', { status: 200 });
 }
 
@@ -92,11 +94,12 @@ function replyTarget(event: SlackEvent): ReplyTarget | null {
   return { user: event.user, channel: event.channel, threadTs, text: event.text };
 }
 
-async function reply(env: Env, botToken: string, channel: string, threadTs: string | undefined, question: string): Promise<void> {
+async function reply(env: Env, auth: Authorized, botToken: string, channel: string, threadTs: string | undefined, question: string): Promise<void> {
   let text: string;
   try {
-    text = prepareOutgoingText(await answerQuestion(question, env));
-  } catch {
+    text = prepareOutgoingText(await answerQuestion(question, env, auth));
+  } catch (error) {
+    console.warn(`slack answer failed: error=${errorClass(error)}`); // class only: never the message
     text = GENERIC_ERROR_MESSAGE;
   }
   await postMessage(botToken, channel, text, threadTs);
@@ -113,24 +116,51 @@ async function isValidSignature(request: Request, rawBody: string, signingSecret
 }
 
 /**
- * Model output must never ping people: turn Slack special mentions (<!channel>, <!here>,
- * <!everyone>, <!subteam^ID|...>) into inert text, then cap the length.
+ * Model output must never ping people or smuggle links: turn Slack control tokens into inert
+ * text, then cap the length.
+ *  - <!channel>, <!here>, <!everyone>, <!subteam^ID|...>  -> [channel] ...
+ *  - <@U123> / <@W123|name>                               -> [@U123]
+ *  - <#C123> / <#C123|name>                               -> [#C123] / [#name]
+ *  - <https://x|text> / <https://x>                       -> text (https://x) / https://x
+ * Other angle brackets (<b>, a < b) are left alone: Slack does not treat them as control tokens.
  */
 function prepareOutgoingText(text: string): string {
-  const inert = text.replace(/<!([^>|^]*)[^>]*>/g, (_match, name: string) => `[${name}]`);
+  const inert = text.replace(/<([^<>\n]*)>/g, (match: string, inner: string) => {
+    const bar = inner.indexOf('|');
+    const target = bar === -1 ? inner : inner.slice(0, bar);
+    const label = bar === -1 ? undefined : inner.slice(bar + 1);
+    if (target.startsWith('!')) return `[${target.slice(1).split('^')[0]}]`;
+    if (target.startsWith('@')) return `[@${target.slice(1)}]`;
+    if (target.startsWith('#')) return `[#${label || target.slice(1)}]`;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return label ? `${label} (${target})` : target;
+    return match;
+  });
   if (inert.length <= MAX_TEXT_LENGTH) return inert;
   return inert.slice(0, MAX_TEXT_LENGTH - TRUNCATION_MARKER.length) + TRUNCATION_MARKER;
 }
 
-/** Slack answers 200 with ok:false on API errors; neither that nor a network failure may throw. */
+/**
+ * Slack answers 200 with ok:false on API errors; neither that nor a network failure may throw.
+ * Failures are logged as HTTP status, a plain Slack error code, or an error class: never the
+ * token, channel, message text or any other response text.
+ */
 async function postMessage(botToken: string, channel: string, text: string, threadTs: string | undefined): Promise<void> {
   try {
-    await fetch(POST_MESSAGE_URL, {
+    const response = await fetch(POST_MESSAGE_URL, {
       method: 'POST',
       headers: { authorization: `Bearer ${botToken}`, 'content-type': 'application/json; charset=utf-8' },
       body: JSON.stringify({ channel, text, thread_ts: threadTs }),
     });
-  } catch {
-    // Nothing safe to do: logging could expose message content.
+    if (!response.ok) {
+      console.warn(`slack chat.postMessage failed: status=${response.status}`);
+      return;
+    }
+    const data = (await response.json().catch(() => undefined)) as { ok?: unknown; error?: unknown } | undefined;
+    if (data && data.ok === false) {
+      const code = typeof data.error === 'string' && /^[a-z0-9_]{1,64}$/.test(data.error) ? data.error : 'unknown';
+      console.warn(`slack chat.postMessage failed: error=${code}`);
+    }
+  } catch (error) {
+    console.warn(`slack chat.postMessage failed: error=${errorClass(error)}`);
   }
 }

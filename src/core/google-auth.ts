@@ -2,6 +2,8 @@ import type { Env } from '../env';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+/** The token exchange must not eat the 30 s waitUntil budget. */
+export const TOKEN_TIMEOUT_MS = 5_000;
 const REFRESH_MARGIN_MS = 60_000;
 const encoder = new TextEncoder();
 
@@ -45,6 +47,7 @@ export async function getAccessToken(env: Env): Promise<string> {
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
       assertion,
     }).toString(),
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`Google token request failed: ${response.status}`);
 

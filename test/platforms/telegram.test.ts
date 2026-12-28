@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REFUSAL_MESSAGE } from '../../src/core/guard';
 import { NO_DOCUMENTS_MESSAGE } from '../../src/core/answer';
 import type { Env } from '../../src/env';
@@ -255,6 +255,52 @@ describe('telegram adapter', () => {
     const all = logged.join('\n');
     expect(all).not.toContain(FAKE_SECRETS.TELEGRAM_BOT_TOKEN);
     expect(all).not.toContain('super private question');
+  });
+});
+
+// Native review of the adapter: truncation boundary and failure logging.
+describe('telegram boundary and logging', () => {
+  let mock: FetchMock;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    mock.restore();
+  });
+
+  const answerWith = async (answer: string) => {
+    mock = mockFetch([telegramRoute, ...standardBackendRoutes({ files: [DOC], answer })]);
+    const { ctx, flush } = makeCtx();
+    await worker.fetch(post(update('boundary')), await makeWorkingEnv(), ctx);
+    await flush();
+    return sentBody(mock).text;
+  };
+
+  it('leaves an answer of exactly 4096 characters untouched', async () => {
+    const answer = 'a'.repeat(4096);
+    expect(await answerWith(answer)).toBe(answer);
+  });
+
+  it('truncates an answer of 4097 characters to at most 4096 with the marker', async () => {
+    const text = await answerWith('a'.repeat(4097));
+    expect(text.length).toBeLessThanOrEqual(4096);
+    expect(text).toMatch(/\[answer truncated\]$/);
+    expect(text.startsWith('aaaa')).toBe(true);
+  });
+
+  it('logs only the error class when answering fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mock = mockFetch([
+      telegramRoute,
+      { match: 'googleapis.com/drive/v3/files?', respond: () => new Response('secret internal failure details', { status: 500 }) },
+      ...standardBackendRoutes({ files: [DOC] }),
+    ]);
+    const { ctx, flush } = makeCtx();
+    await worker.fetch(post(update('super private question')), await makeWorkingEnv(), ctx);
+    await flush();
+    const logged = warn.mock.calls.map((args: unknown[]) => args.map(String).join(' ')).join('\n');
+    expect(logged).toMatch(/answer failed: error=Error$/m);
+    for (const secret of ['super private question', 'secret internal failure', 'Drive search failed', FAKE_SECRETS.TELEGRAM_BOT_TOKEN, FAKE_SECRETS.GROQ_API_KEY, 'googleapis.com']) {
+      expect(logged).not.toContain(secret);
+    }
   });
 });
 

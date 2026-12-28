@@ -1,7 +1,8 @@
 import type { Env } from '../env';
 import { answerQuestion } from '../core/answer';
 import { timingSafeEqual } from '../core/crypto';
-import { isAllowed, REFUSAL_MESSAGE } from '../core/guard';
+import { errorClass } from '../core/log';
+import { authorize, REFUSAL_MESSAGE, type Authorized } from '../core/guard';
 
 /** Telegram rejects messages longer than 4096 characters. */
 const TELEGRAM_MAX_LENGTH = 4096;
@@ -45,11 +46,12 @@ async function sendMessage(env: Env, chatId: number, text: string, replyTo?: num
   }
 }
 
-async function answerAndReply(env: Env, text: string, chatId: number, messageId?: number): Promise<void> {
+async function answerAndReply(env: Env, auth: Authorized, text: string, chatId: number, messageId?: number): Promise<void> {
   let reply: string;
   try {
-    reply = await answerQuestion(text, env);
-  } catch {
+    reply = await answerQuestion(text, env, auth);
+  } catch (error) {
+    console.warn(`telegram answer failed: error=${errorClass(error)}`); // class only: never the message
     reply = ERROR_MESSAGE; // never expose error text
   }
   await sendMessage(env, chatId, reply, messageId);
@@ -83,7 +85,8 @@ export async function handleTelegram(request: Request, env: Env, ctx: ExecutionC
   const text = message.text.trim();
   if (text === '') return new Response('ok', { status: 200 });
 
-  if (!isAllowed('telegram', String(userId), env)) {
+  const auth = authorize('telegram', String(userId), env);
+  if (!auth) {
     ctx.waitUntil(sendMessage(env, chatId, REFUSAL_MESSAGE, message.message_id));
     return new Response('ok', { status: 200 });
   }
@@ -93,6 +96,6 @@ export async function handleTelegram(request: Request, env: Env, ctx: ExecutionC
     return new Response('ok', { status: 200 });
   }
 
-  ctx.waitUntil(answerAndReply(env, text, chatId, message.message_id));
+  ctx.waitUntil(answerAndReply(env, auth, text, chatId, message.message_id));
   return new Response('ok', { status: 200 });
 }

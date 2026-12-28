@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hmacSha256Hex } from '../../src/core/crypto';
 import { resetTokenCache } from '../../src/core/google-auth';
 import { REFUSAL_MESSAGE } from '../../src/core/guard';
@@ -336,6 +336,103 @@ describe('POST /slack/events', () => {
       const { response, flush } = await send(await signed(mention()));
       expect(response.status).toBe(200);
       await expect(flush()).resolves.toBeUndefined();
+    });
+  });
+  describe('model output mentions and links (native review)', () => {
+    const answerWith = async (answer: string) => {
+      mock = mockFetch([slackRoute(), ...standardBackendRoutes({ files: FILES, answer })]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      return slackPosts()[0]!.json<{ text: string }>().text;
+    };
+
+    it.each([
+      ['a user mention', 'ping <@U12345> now', 'ping [@U12345] now'],
+      ['a workspace user mention', 'ping <@W67890> now', 'ping [@W67890] now'],
+      ['a user mention with a label', 'ping <@U12345|alice> now', 'ping [@U12345] now'],
+      ['a channel mention', 'see <#C0123ABC> now', 'see [#C0123ABC] now'],
+      ['a channel mention with a label', 'see <#C0123ABC|general> now', 'see [#general] now'],
+      ['a link with text', 'open <https://evil.example/x|the handbook> now', 'open the handbook (https://evil.example/x) now'],
+      ['a bare link', 'open <https://example.com/a> now', 'open https://example.com/a now'],
+      ['a mailto link', 'write <mailto:a@b.example|support> now', 'write support (mailto:a@b.example) now'],
+    ])('neutralizes %s', async (_label, answer, expected) => {
+      expect(await answerWith(answer)).toBe(expected);
+    });
+
+    it('leaves other angle brackets alone', async () => {
+      expect(await answerWith('use <b>bold</b> when a < b > c')).toBe('use <b>bold</b> when a < b > c');
+    });
+
+    it('leaves no Slack control token in a mixed answer', async () => {
+      const text = await answerWith('<!channel> <@U1> <@W2|x> <#C3> <#C4|y> <https://a.example|t> <https://b.example> end');
+      expect(text).not.toMatch(/<[@#!]|<https?:/);
+      expect(text).toContain('end');
+    });
+  });
+
+  describe('logging (native review)', () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const logged = () => warn.mock.calls.map((args: unknown[]) => args.map(String).join(' ')).join('\n');
+    const noSensitive = (text: string) => {
+      for (const secret of [FAKE_SECRETS.SLACK_BOT_TOKEN, FAKE_SECRETS.GROQ_API_KEY, 'vacation limit', 'secret-internal-detail', 'Vacation limit: 25 days.', 'googleapis.com']) {
+        expect(text).not.toContain(secret);
+      }
+    };
+
+    it('logs only the error class when answering fails', async () => {
+      mock = mockFetch([
+        slackRoute(),
+        { match: 'googleapis.com/drive/v3/files?', respond: () => new Response('secret-internal-detail', { status: 500 }) },
+        ...standardBackendRoutes({ files: FILES }),
+      ]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      expect(logged()).toMatch(/answer failed: error=Error$/m);
+      expect(logged()).not.toContain('Drive search failed');
+      noSensitive(logged());
+    });
+
+    it('logs the HTTP status when chat.postMessage answers non-2xx', async () => {
+      mock = mockFetch([slackRoute(() => new Response('secret-internal-detail', { status: 503 })), ...standardBackendRoutes({ files: FILES })]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      expect(logged()).toContain('slack chat.postMessage failed: status=503');
+      noSensitive(logged());
+    });
+
+    it('logs the Slack error code when chat.postMessage answers ok:false', async () => {
+      mock = mockFetch([slackRoute(() => jsonResponse({ ok: false, error: 'channel_not_found' })), ...standardBackendRoutes({ files: FILES })]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      expect(logged()).toContain('slack chat.postMessage failed: error=channel_not_found');
+      noSensitive(logged());
+    });
+
+    it('logs a fixed placeholder, not the text, for an ok:false error that is not a plain code', async () => {
+      mock = mockFetch([slackRoute(() => jsonResponse({ ok: false, error: 'token xoxb-123 vacation limit' })), ...standardBackendRoutes({ files: FILES })]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      expect(logged()).toContain('slack chat.postMessage failed: error=unknown');
+      expect(logged()).not.toContain('xoxb-123');
+    });
+
+    it('logs the error class when the Slack call throws, never its message', async () => {
+      mock = mockFetch([slackRoute(() => { throw new TypeError('connect to https://slack.com failed ' + FAKE_SECRETS.SLACK_BOT_TOKEN); }), ...standardBackendRoutes({ files: FILES })]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      expect(logged()).toContain('slack chat.postMessage failed: error=TypeError');
+      noSensitive(logged());
+    });
+
+    it('logs nothing on a normal answer', async () => {
+      mock = mockFetch([slackRoute(), ...standardBackendRoutes({ files: FILES })]);
+      const { flush } = await send(await signed(mention()));
+      await flush();
+      expect(warn).not.toHaveBeenCalled();
     });
   });
 });

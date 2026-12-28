@@ -47,7 +47,7 @@ describe('searchAndReadDocuments', () => {
     expect(url.searchParams.get('q')).toBe(
       "'folder-123' in parents and trashed = false and fullText contains 'vacation policy'",
     );
-    expect(url.searchParams.get('fields')).toBe('files(id,name,mimeType,parents)');
+    expect(url.searchParams.get('fields')).toBe('files(id,name,mimeType,parents,size)');
     expect(list.method).toBe('GET');
     expect(list.headers.authorization).toBe('Bearer tkn');
   });

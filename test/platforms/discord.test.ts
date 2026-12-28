@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../../src/index';
 import { REFUSAL_MESSAGE } from '../../src/core/guard';
 import { resetTokenCache } from '../../src/core/google-auth';
@@ -280,6 +280,116 @@ describe('POST /discord/interactions', () => {
       expect(body.content).toMatch(/something went wrong/i);
       expect(body.content).not.toContain('secret-detail-from-google');
       expect(body.allowed_mentions).toEqual({ parse: [] });
+    });
+  });
+  describe('signature header shapes (native review)', () => {
+    const attempt = async (headers: Record<string, string>, e: Env = env) => {
+      mock = backend();
+      const { ctx, flush } = makeCtx();
+      const res = await worker.fetch(
+        new Request(URL_, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ type: 1 }) }),
+        e,
+        ctx,
+      );
+      await flush();
+      return res;
+    };
+
+    it.each([
+      ['a non-hex signature', 'zz'.repeat(64)],
+      ['an odd-length hex signature', 'a'.repeat(127)],
+      ['a signature that is too short', 'ab'.repeat(32)],
+      ['a signature that is too long', 'ab'.repeat(65)],
+      ['an empty signature', ''],
+    ])('returns 401, not 500, for %s', async (_label, signature) => {
+      const res = await attempt({ 'x-signature-ed25519': signature, 'x-signature-timestamp': '1766900000' });
+      expect(res.status).toBe(401);
+      expect(await res.text()).toBe('invalid request signature');
+      expect(mock.calls).toHaveLength(0);
+    });
+
+    it.each([
+      ['a non-hex public key', 'zz'.repeat(32)],
+      ['a public key of the wrong length', 'ab'.repeat(16)],
+      ['an odd-length public key', 'a'.repeat(63)],
+    ])('returns 401, not 500, for %s', async (_label, publicKey) => {
+      const raw = JSON.stringify({ type: 1 });
+      const res = await attempt(
+        { 'x-signature-ed25519': await signer.sign('1766900000' + raw), 'x-signature-timestamp': '1766900000' },
+        { ...env, DISCORD_PUBLIC_KEY: publicKey },
+      );
+      expect(res.status).toBe(401);
+      expect(await res.text()).toBe('invalid request signature');
+      expect(mock.calls).toHaveLength(0);
+    });
+  });
+
+  describe('edit failures, empty answers and logging (native review)', () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const logged = () => warn.mock.calls.map((args: unknown[]) => args.map(String).join(' ')).join('\n');
+    const run = async (routes: Parameters<typeof mockFetch>[0]) => {
+      mock = mockFetch(routes);
+      const { ctx, flush } = makeCtx();
+      const res = await worker.fetch(await signed(askBody('guild', '2001')), env, ctx);
+      expect(await res.json()).toEqual({ type: 5 });
+      await expect(flush()).resolves.toBeUndefined();
+    };
+
+    it('logs only the status when the PATCH answers non-2xx, and does not throw', async () => {
+      await run([
+        { match: 'discord.com/api/v10/webhooks/', method: 'PATCH', respond: () => new Response('interaction-token-abc leaked body', { status: 404 }) },
+        ...standardBackendRoutes({ files: [FILE], answer: 'Vacation answer' }),
+      ]);
+      expect(patches()).toHaveLength(1);
+      expect(logged()).toContain('discord edit failed: status=404');
+      for (const secret of [TOKEN, 'leaked body', 'Vacation answer', 'vacation limit', APP_ID, FAKE_SECRETS.DISCORD_BOT_TOKEN]) {
+        expect(logged()).not.toContain(secret);
+      }
+    });
+
+    it('logs only the error class when the PATCH itself throws', async () => {
+      await run([
+        { match: 'discord.com/api/v10/webhooks/', method: 'PATCH', respond: () => Promise.reject(new TypeError('connect failed ' + ORIGINAL_URL)) },
+        ...standardBackendRoutes({ files: [FILE], answer: 'Vacation answer' }),
+      ]);
+      expect(logged()).toContain('discord edit failed: error=TypeError');
+      expect(logged()).not.toContain(TOKEN);
+      expect(logged()).not.toContain('connect failed');
+    });
+
+    it('logs only the error class when answering fails', async () => {
+      await run([
+        { match: 'discord.com/api/v10/webhooks/', method: 'PATCH', respond: () => jsonResponse({ id: '1' }) },
+        { match: 'googleapis.com/drive/v3/files?', respond: () => new Response('secret-detail', { status: 500 }) },
+        ...standardBackendRoutes({ files: [FILE] }),
+      ]);
+      expect(logged()).toMatch(/answer failed: error=Error$/m);
+      for (const secret of ['secret-detail', 'Drive search failed', 'vacation limit', TOKEN, 'googleapis.com']) {
+        expect(logged()).not.toContain(secret);
+      }
+    });
+
+    it('sends a fixed fallback instead of empty content when the answer is blank', async () => {
+      await run([
+        { match: 'discord.com/api/v10/webhooks/', method: 'PATCH', respond: () => jsonResponse({ id: '1' }) },
+        ...standardBackendRoutes({ files: [FILE], answer: '\u200b\u200b' }),
+      ]);
+      const content = patches()[0]!.json<{ content: string }>().content;
+      expect(content).not.toBe('');
+      expect(content).toMatch(/empty answer/i);
+    });
+
+    it('logs nothing on a normal answer', async () => {
+      await run([
+        { match: 'discord.com/api/v10/webhooks/', method: 'PATCH', respond: () => jsonResponse({ id: '1' }) },
+        ...standardBackendRoutes({ files: [FILE], answer: 'fine' }),
+      ]);
+      expect(patches()[0]!.json<{ content: string }>().content).toBe('fine');
+      expect(warn).not.toHaveBeenCalled();
     });
   });
 });

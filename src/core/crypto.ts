@@ -2,10 +2,18 @@
 
 const encoder = new TextEncoder();
 
-/** Constant-time string comparison (over UTF-8 bytes); also hides length differences. */
+/**
+ * Constant-time string comparison over UTF-8 bytes. The loop always covers the longer
+ * input, so run time follows the longer input and does not reveal where the first
+ * difference is. The length of the inputs themselves is not hidden.
+ *
+ * Returns false when either side is empty: an empty value is never a valid secret or
+ * signature, so "" === "" must not authenticate anything.
+ */
 export function timingSafeEqual(a: string, b: string): boolean {
   const x = encoder.encode(a);
   const y = encoder.encode(b);
+  if (x.length === 0 || y.length === 0) return false;
   const length = Math.max(x.length, y.length);
   let diff = x.length ^ y.length;
   for (let i = 0; i < length; i++) {
@@ -29,8 +37,13 @@ export function hexToBytes(hex: string): Uint8Array | null {
   return out;
 }
 
-/** Lower-case hex HMAC-SHA256 of `message` keyed with `secret` (both UTF-8). */
+/**
+ * Lower-case hex HMAC-SHA256 of `message` keyed with `secret` (both UTF-8).
+ * Rejects with Error('HMAC secret must not be empty') for an empty secret (Web Crypto
+ * refuses zero-length keys). Adapters answer 404 before this point when a secret is unset.
+ */
 export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  if (secret === '') throw new Error('HMAC secret must not be empty');
   const key = await crypto.subtle.importKey(
     'raw',
     encoder.encode(secret),

@@ -12,6 +12,7 @@
  */
 import { vi } from 'vitest';
 import type { Env } from '../src/env';
+import { authorize, type Authorized } from '../src/core/guard';
 
 // ---------------------------------------------------------------------------
 // Hex helpers
@@ -55,6 +56,13 @@ export function makeEnv(overrides: Partial<Env> = {}): Env {
     OPENROUTER_MODEL: 'openrouter-test-model',
     ...overrides,
   };
+}
+
+/** A real authorization for the default telegram test user (1001), as an adapter would obtain it. */
+export function authFor(env: Env): Authorized {
+  const auth = authorize('telegram', '1001', env);
+  if (!auth) throw new Error('authFor: user 1001 is not on the telegram allowlist of this env');
+  return auth;
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +147,13 @@ export function textResponse(text: string, status = 200): Response {
  * matches nothing is recorded in `unexpected`, makes fetch reject, and makes
  * restore() throw so the test fails even if the code under test swallows errors.
  */
+let activeMock: FetchMock | undefined;
+
 export function mockFetch(routes: Route[]): FetchMock {
+  // A mock left installed (for example one created while the describe block is collected, then
+  // restored by the first afterEach) would let later tests run against a stale or real fetch and
+  // make "no outbound call" assertions meaningless. One mock at a time, restored before the next.
+  if (activeMock) throw new Error('mockFetch: the previous mock was not restored (call restore() in afterEach)');
   const calls: RecordedCall[] = [];
   const unexpected: RecordedCall[] = [];
 
@@ -175,10 +189,12 @@ export function mockFetch(routes: Route[]): FetchMock {
 
   vi.stubGlobal('fetch', stub);
 
-  return {
+  const mock: FetchMock = {
     calls,
     unexpected,
     restore() {
+      if (activeMock !== mock) return; // already restored: idempotent
+      activeMock = undefined;
       vi.unstubAllGlobals();
       if (unexpected.length > 0) {
         throw new Error(
@@ -187,6 +203,8 @@ export function mockFetch(routes: Route[]): FetchMock {
       }
     },
   };
+  activeMock = mock;
+  return mock;
 }
 
 // ---------------------------------------------------------------------------

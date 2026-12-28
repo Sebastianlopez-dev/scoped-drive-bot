@@ -5,7 +5,6 @@ import { makeEd25519 } from '../helpers';
 describe('timingSafeEqual', () => {
   it('is true for equal strings', () => {
     expect(timingSafeEqual('abc123', 'abc123')).toBe(true);
-    expect(timingSafeEqual('', '')).toBe(true);
   });
   it('is false for different content, different length, or prefix', () => {
     expect(timingSafeEqual('abc123', 'abc124')).toBe(false);

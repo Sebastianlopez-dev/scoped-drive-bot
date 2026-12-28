@@ -1,6 +1,7 @@
 import { answerQuestion } from '../core/answer';
 import { verifyEd25519 } from '../core/crypto';
-import { isAllowed, REFUSAL_MESSAGE } from '../core/guard';
+import { errorClass } from '../core/log';
+import { authorize, REFUSAL_MESSAGE, type Authorized } from '../core/guard';
 import type { Env } from '../env';
 
 const DISCORD_API = 'https://discord.com/api/v10';
@@ -10,6 +11,7 @@ const EPHEMERAL = 64;
 
 const UNSUPPORTED_MESSAGE = 'Unsupported command. Use /ask with a question.';
 const GENERIC_ERROR_MESSAGE = 'Something went wrong while answering. Please try again later.';
+const EMPTY_ANSWER_MESSAGE = 'The model returned an empty answer. Please try again.';
 
 // Interaction and response types (Discord docs).
 const PING = 1;
@@ -55,25 +57,33 @@ function findQuestion(interaction: Interaction): string | undefined {
 /** Replaces the deferred "thinking..." message. allowed_mentions.parse=[] stops any ping from model output. */
 async function editOriginal(env: Env, token: string, content: string): Promise<void> {
   const url = `${DISCORD_API}/webhooks/${env.DISCORD_APPLICATION_ID}/${token}/messages/@original`;
-  await fetch(url, {
+  const response = await fetch(url, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ content: fitToLimit(content), allowed_mentions: { parse: [] } }),
   });
+  // Status only: the URL holds the interaction token and the body may echo the content.
+  if (!response.ok) console.warn(`discord edit failed: status=${response.status}`);
 }
 
-async function answerAndEdit(env: Env, token: string, question: string): Promise<void> {
+/** True when there is nothing visible to send (Discord rejects empty content). */
+const isBlank = (text: string): boolean => /^[\s\u200B-\u200F\uFEFF]*$/.test(text);
+
+async function answerAndEdit(env: Env, auth: Authorized, token: string, question: string): Promise<void> {
   let content: string;
   try {
-    content = await answerQuestion(question, env);
-  } catch {
+    content = await answerQuestion(question, env, auth);
+  } catch (error) {
     // Fixed text only: never forward error details, they may contain provider or Drive internals.
+    console.warn(`discord answer failed: error=${errorClass(error)}`);
     content = GENERIC_ERROR_MESSAGE;
   }
+  if (isBlank(content)) content = EMPTY_ANSWER_MESSAGE;
   try {
     await editOriginal(env, token, content);
-  } catch {
-    // Nothing more to do; never log the token or message content.
+  } catch (error) {
+    // Nothing more to do; never log the token (it is in the URL) or message content.
+    console.warn(`discord edit failed: error=${errorClass(error)}`);
   }
 }
 
@@ -120,8 +130,9 @@ export async function handleDiscord(
   const question = findQuestion(interaction);
   if (question === undefined || typeof interaction.token !== 'string') return ephemeral(UNSUPPORTED_MESSAGE);
 
-  if (!isAllowed('discord', userIdOf(interaction), env)) return ephemeral(REFUSAL_MESSAGE);
+  const auth = authorize('discord', userIdOf(interaction), env);
+  if (!auth) return ephemeral(REFUSAL_MESSAGE);
 
-  ctx.waitUntil(answerAndEdit(env, interaction.token, question));
+  ctx.waitUntil(answerAndEdit(env, auth, interaction.token, question));
   return json({ type: DEFERRED_CHANNEL_MESSAGE });
 }

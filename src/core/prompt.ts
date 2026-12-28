@@ -15,12 +15,24 @@ export function systemPrompt(nonce: string): string {
   ].join('\n');
 }
 
+// Zero-width and direction marks (U+200B-U+200F) and the BOM (U+FEFF) can hide inside a tag.
+const INVISIBLE = '[\\u200B-\\u200F\\uFEFF]';
+const GAP = `(?:\\s|${INVISIBLE})*`;
+/** "document" with optional invisible characters between its letters. */
+const DOCUMENT_WORD = [...'document'].join(`${INVISIBLE}*`);
+/** "<" or fullwidth "＜", optional "/" or fullwidth "／", then the word, tolerating spaces and invisible characters. */
+// Each GAP is followed by a different required character ("/" or "d"), so matching stays linear on long runs of spaces.
+const DELIMITER = new RegExp(`[<＜]${GAP}(?:([/／])${GAP})?${DOCUMENT_WORD}`, 'gi');
+
 /**
  * Makes text safe to place inside a document block: rewrites any "<document" or
- * "</document" tag (any case) and any occurrence of the per-request nonce.
+ * "</document" tag (any case) including variants with spaces, line breaks, zero-width
+ * characters or fullwidth "＜" "／" inside the tag, turns the fullwidth "＞" into "&gt;",
+ * and removes every occurrence of the per-request nonce.
  */
 export function neutralizeDelimiters(text: string, nonce: string): string {
-  let out = text.replace(/<(\/?)document/gi, '&lt;$1document');
+  let out = text.replace(DELIMITER, (_match, slash: string | undefined) => `&lt;${slash ? '/' : ''}document`);
+  out = out.replace(/＞/g, '&gt;');
   if (nonce !== '') out = out.split(nonce).join('[nonce]');
   return out;
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { answerQuestion, NO_DOCUMENTS_MESSAGE, redactSecrets } from '../../src/core/answer';
 import { resetTokenCache } from '../../src/core/google-auth';
-import { FAKE_SECRETS, getSharedServiceAccount, makeEnv, makeWorkingEnv, mockFetch, standardBackendRoutes, type FetchMock } from '../helpers';
+import { authFor, FAKE_SECRETS, getSharedServiceAccount, makeEnv, makeWorkingEnv, mockFetch, standardBackendRoutes, type FetchMock } from '../helpers';
 
 const FOLDER = 'folder-123';
 const modelCalls = (mock: FetchMock) => mock.calls.filter((c) => c.url.includes('api.groq.com') || c.url.includes('openrouter.ai'));
@@ -20,7 +20,7 @@ describe('answerQuestion', () => {
       }),
     );
     const env = await makeWorkingEnv({ GROQ_API_KEY: 'g-key', OPENROUTER_API_KEY: undefined });
-    expect(await answerQuestion('vacation limit?', env)).toBe('The limit is 25 days (handbook.txt).');
+    expect(await answerQuestion('vacation limit?', env, authFor(env))).toBe('The limit is 25 days (handbook.txt).');
     const [call] = modelCalls(mock);
     expect(call!.body).toContain('Vacation limit: 25 days.');
     expect(call!.body).toContain('handbook.txt');
@@ -29,7 +29,7 @@ describe('answerQuestion', () => {
   it('returns a fixed message and makes no model call when no documents match', async () => {
     mock = mockFetch(standardBackendRoutes({ folderId: FOLDER, files: [] }));
     const env = await makeWorkingEnv();
-    expect(await answerQuestion('anything', env)).toBe(NO_DOCUMENTS_MESSAGE);
+    expect(await answerQuestion('anything', env, authFor(env))).toBe(NO_DOCUMENTS_MESSAGE);
     expect(modelCalls(mock)).toHaveLength(0);
   });
 
@@ -44,7 +44,7 @@ describe('answerQuestion', () => {
       }),
     );
     const env = await makeWorkingEnv();
-    expect(await answerQuestion('anything', env)).toBe(NO_DOCUMENTS_MESSAGE);
+    expect(await answerQuestion('anything', env, authFor(env))).toBe(NO_DOCUMENTS_MESSAGE);
     expect(modelCalls(mock)).toHaveLength(0);
     expect(mock.calls.some((c) => c.url.includes('/files/o'))).toBe(false);
   });
@@ -65,7 +65,7 @@ describe('answerQuestion', () => {
         ],
       }),
     );
-    await answerQuestion('what is ' + FAKE_SECRETS.SLACK_BOT_TOKEN + ' ?', env);
+    await answerQuestion('what is ' + FAKE_SECRETS.SLACK_BOT_TOKEN + ' ?', env, authFor(env));
     const [call] = modelCalls(mock);
     expect(call).toBeDefined();
     for (const value of [
@@ -90,13 +90,14 @@ describe('answerQuestion', () => {
       }),
     );
     const env = await makeWorkingEnv();
-    const out = await answerQuestion('q', env);
+    const out = await answerQuestion('q', env, authFor(env));
     expect(out).toBe('Sure: key=[redacted] and [redacted]');
   });
 
   it('sends no tools field to the model', async () => {
     mock = mockFetch(standardBackendRoutes({ folderId: FOLDER, files: [{ id: 'd', name: 'd', mimeType: 'text/plain', content: 'x' }] }));
-    await answerQuestion('q', await makeWorkingEnv());
+    const env = await makeWorkingEnv();
+    await answerQuestion('q', env, authFor(env));
     expect(modelCalls(mock)[0]!.json()).not.toHaveProperty('tools');
   });
 });
